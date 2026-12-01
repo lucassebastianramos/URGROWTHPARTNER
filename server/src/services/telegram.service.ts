@@ -46,15 +46,15 @@ export async function sendTelegramCallAlert(options: TelegramCallAlertOptions): 
     second: '2-digit',
   });
 
-  const messageText = `🔔 *¡ALERTA DE TIMBRE INTELIGENTE!*
+  const messageText = `🔔 <b>¡ALERTA DE TIMBRE INTELIGENTE!</b>
 
-📍 *Propiedad:* ${escapeMarkdown(options.doorbellName)}
-🚪 *Unidad / Depto:* *${escapeMarkdown(options.unitLabel)}*
-🏷️ *Slug:* \`${options.doorbellSlug}\`
-🕒 *Hora:* ${formattedTime}
-🌐 *IP:* \`${options.visitorIp}\`
+📍 <b>Propiedad:</b> ${escapeHtml(options.doorbellName)}
+🚪 <b>Unidad / Depto:</b> <b>${escapeHtml(options.unitLabel)}</b>
+🏷️ <b>Slug:</b> <code>${escapeHtml(options.doorbellSlug)}</code>
+🕒 <b>Hora:</b> ${escapeHtml(formattedTime)}
+🌐 <b>IP:</b> <code>${escapeHtml(options.visitorIp)}</code>
 
-_Un visitante está llamando a la puerta con videovisor. Toca el botón para ver y responder en tiempo real:_`;
+<i>Un visitante está llamando a la puerta con videovisor. Toca el botón para ver y responder en tiempo real:</i>`;
 
   const telegramApiUrl = `https://api.telegram.org/bot${ENV.TELEGRAM_BOT_TOKEN}/sendMessage`;
 
@@ -64,7 +64,7 @@ _Un visitante está llamando a la puerta con videovisor. Toca el botón para ver
     const payload = {
       chat_id: chatId,
       text: messageText,
-      parse_mode: 'Markdown',
+      parse_mode: 'HTML',
       reply_markup: {
         inline_keyboard: [
           [
@@ -101,6 +101,9 @@ _Un visitante está llamando a la puerta con videovisor. Toca el botón para ver
   return anySuccess;
 }
 
-function escapeMarkdown(text: string): string {
-  return text.replace(/[_*[\]()~`>#+=|{}.!-]/g, '\\$&');
+export function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }

@@ -59,6 +59,9 @@ COPY --from=server-builder /app/server/dist ./dist
 COPY --from=client-builder /app/client/dist /app/client/dist
 COPY --from=client-builder /app/client/dist ./client/dist
 
+# Copy hardware inventory JSON for idempotent initial stock import
+COPY qrs_para_laser/inventario_inicial.json /app/qrs_para_laser/inventario_inicial.json
+
 # Copy entrypoint script
 COPY server/docker-entrypoint.sh ./
 RUN sed -i 's/\r$//' docker-entrypoint.sh && chmod +x docker-entrypoint.sh

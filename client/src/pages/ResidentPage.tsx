@@ -29,6 +29,7 @@ interface ValidationData {
   unitLabel: string;
   status: string;
   isTerminal: boolean;
+  iceServers?: RTCIceServer[];
 }
 
 export const ResidentPage: React.FC<ResidentPageProps> = ({ callId }) => {
@@ -101,6 +102,7 @@ export const ResidentPage: React.FC<ResidentPageProps> = ({ callId }) => {
     callId,
     role: 'resident',
     token: token || undefined,
+    iceServers: validationData?.iceServers,
     onCallEnded: handleCallEnded,
     onCallMissed: handleCallMissed,
     onError: handleWebRTCError,
@@ -161,6 +163,7 @@ export const ResidentPage: React.FC<ResidentPageProps> = ({ callId }) => {
     return () => {
       isMounted = false;
       if (vibrationIntervalRef.current) clearInterval(vibrationIntervalRef.current);
+      if (durationIntervalRef.current) clearInterval(durationIntervalRef.current);
     };
   }, [callId, startRingingTone]);
 

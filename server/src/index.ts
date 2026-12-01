@@ -3,6 +3,7 @@ import { Server as SocketIOServer } from 'socket.io';
 import { createApp } from './app.js';
 import { ENV, ALLOWED_ORIGINS } from './config/env.js';
 import { setupSignalingHandlers } from './socket/signaling.handler.js';
+import { callManager } from './services/callManager.service.js';
 import { prisma } from './db/prisma.js';
 import {
   ClientToServerEvents,
@@ -35,7 +36,8 @@ async function bootstrap() {
     }
   );
 
-  // Setup WebRTC signaling handlers
+  // Reconcile any orphaned calls from previous run & setup WebRTC signaling handlers
+  await callManager.reconcileStaleCalls();
   setupSignalingHandlers(io);
 
   // Start HTTP server on 0.0.0.0 for Docker & LAN binding

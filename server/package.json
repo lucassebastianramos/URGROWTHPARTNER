@@ -27,6 +27,7 @@
     "jsonwebtoken": "^9.0.2",
     "qrcode": "^1.5.4",
     "socket.io": "^4.8.1",
+    "urgrowup-smart-doorbell": "file:..",
     "zod": "^3.23.8"
   },
   "devDependencies": {

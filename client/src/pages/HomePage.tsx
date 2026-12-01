@@ -91,7 +91,9 @@ export const HomePage: React.FC = () => {
                   <p className="text-sm font-bold text-white group-hover:text-amber-400 transition flex items-center gap-1.5">
                     <span>UG-1003 &bull; Sin Activar (En Caja)</span>
                   </p>
-                  <p className="text-[11px] text-amber-400/80">PIN: 8492 &bull; Probar Activación</p>
+                  <p className="text-[11px] text-amber-400/80">
+                    {import.meta.env.DEV ? 'PIN: 8492 • Probar Activación' : 'En stock • Requiere PIN de tarjeta'}
+                  </p>
                 </div>
               </div>
               <KeyRound className="w-4 h-4 text-amber-400 group-hover:translate-x-0.5 transition" />

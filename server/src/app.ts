@@ -4,8 +4,8 @@ import helmet from 'helmet';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { ALLOWED_ORIGINS } from './config/env.js';
-import { doorbellRouter } from './routes/doorbell.routes.js';
+import { ALLOWED_ORIGINS, ENV } from './config/env.js';
+import { doorbellRouter, doorbellSlugRouter } from './routes/doorbell.routes.js';
 import { callRouter } from './routes/call.routes.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -13,6 +13,8 @@ const __dirname = path.dirname(__filename);
 
 export function createApp(): Express {
   const app = express();
+
+  app.set('trust proxy', ENV.TRUST_PROXY ? 1 : false);
 
   // 1. Security Headers (configured to allow WebRTC media & WebSockets)
   app.use(
@@ -51,10 +53,10 @@ export function createApp(): Express {
     res.json({ status: 'ok', service: 'urgrowup-doorbell-backend', timestamp: new Date().toISOString() });
   });
 
-  // 5. REST API routes
-  app.use('/api', doorbellRouter);
-  app.use('/api/doorbells', doorbellRouter);
+  // 5. REST API routes (mount specific routes before wildcard routers)
   app.use('/api/calls', callRouter);
+  app.use('/api/doorbells', doorbellSlugRouter);
+  app.use('/api', doorbellRouter);
 
   // 6. Serve Frontend Static SPA (client/dist) in production or Docker
   // Look for client/dist relative to project root or dist

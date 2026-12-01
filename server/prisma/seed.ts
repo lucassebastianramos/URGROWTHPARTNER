@@ -1,29 +1,65 @@
 import { PrismaClient, DoorbellStatus } from '@prisma/client';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const prisma = new PrismaClient();
 
-async function main() {
-  console.log('🌱 Ejecutando seed para Hardware Serializado y Activación Dinámica...');
+interface InventoryItem {
+  serial?: string;
+  serialNumber?: string;
+  pin?: string;
+  claimCode?: string;
+}
 
-  // Limpiar datos existentes en orden de dependencia
-  await prisma.callSession.deleteMany();
-  await prisma.doorbellUnit.deleteMany();
-  await prisma.doorbell.deleteMany();
-  await prisma.user.deleteMany();
+function loadInventoryJson(): InventoryItem[] {
+  const candidates = [
+    path.resolve(__dirname, '../../qrs_para_laser/inventario_inicial.json'),
+    path.resolve(process.cwd(), '../qrs_para_laser/inventario_inicial.json'),
+    '/app/qrs_para_laser/inventario_inicial.json',
+  ];
 
-  // Usuario de prueba principal (Ariel Vieyra)
-  const ariel = await prisma.user.create({
-    data: {
-      name: 'Ariel Vieyra',
-      telegramChatId: process.env.TELEGRAM_CHAT_ID || process.env.TELEGRAM_DEFAULT_CHAT_ID || '123456789',
-    },
-  });
+  for (const filePath of candidates) {
+    if (fs.existsSync(filePath)) {
+      try {
+        const raw = fs.readFileSync(filePath, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          console.log(`📋 Inventario encontrado en: ${filePath} (${parsed.length} chapas)`);
+          return parsed;
+        }
+      } catch (err) {
+        console.warn(`⚠️ No se pudo leer inventario en ${filePath}:`, err);
+      }
+    }
+  }
+  return [];
+}
 
-  // ===========================================================================
-  // 1. Chapa Serial UG-1001: Casa / Oficina particular (ACTIVA, 1 unidad)
-  // ===========================================================================
-  const chapa1001 = await prisma.doorbell.create({
-    data: {
+async function ensureDemoDoorbells() {
+  const existingCount = await prisma.doorbell.count();
+  if (existingCount > 0 && process.env.FORCE_SEED_DEMO !== 'true') {
+    console.log(`ℹ️ La base de datos ya contiene ${existingCount} chapas. Se omiten demos para preservar datos existentes.`);
+    return;
+  }
+
+  const defaultChatId = process.env.TELEGRAM_CHAT_ID || process.env.TELEGRAM_DEFAULT_CHAT_ID || null;
+
+  let ariel = await prisma.user.findFirst({ where: { name: 'Ariel Vieyra' } });
+  if (!ariel) {
+    ariel = await prisma.user.create({
+      data: {
+        name: 'Ariel Vieyra',
+        telegramChatId: defaultChatId,
+      },
+    });
+  }
+
+  const demoPlates = [
+    {
       serialNumber: 'UG-1001',
       claimCode: '1234',
       status: DoorbellStatus.ACTIVE,
@@ -31,22 +67,9 @@ async function main() {
       name: 'Oficina Central',
       address: 'Av. Corrientes 1500, CABA',
       activatedAt: new Date(),
-      units: {
-        create: [
-          {
-            label: 'Recepción',
-            residents: { connect: { id: ariel.id } },
-          },
-        ],
-      },
+      units: [{ label: 'Recepción' }],
     },
-  });
-
-  // ===========================================================================
-  // 2. Chapa Serial UG-1002: PH Multi-Unidad (ACTIVA, 4 unidades)
-  // ===========================================================================
-  const chapa1002 = await prisma.doorbell.create({
-    data: {
+    {
       serialNumber: 'UG-1002',
       claimCode: '5678',
       status: DoorbellStatus.ACTIVE,
@@ -54,57 +77,107 @@ async function main() {
       name: 'Complejo Brown 1200',
       address: 'Almirante Brown 1200, Ramos Mejía',
       activatedAt: new Date(),
-      units: {
-        create: [
-          { label: 'Casa Frente', residents: { connect: { id: ariel.id } } },
-          { label: 'Casa Fondo', residents: { connect: { id: ariel.id } } },
-          { label: '1° Piso Depto A', residents: { connect: { id: ariel.id } } },
-          { label: '1° Piso Depto B', residents: { connect: { id: ariel.id } } },
-        ],
-      },
+      units: [
+        { label: 'Casa Frente' },
+        { label: 'Casa Fondo' },
+        { label: '1° Piso Depto A' },
+        { label: '1° Piso Depto B' },
+      ],
     },
-  });
-
-  // ===========================================================================
-  // 3. Chapas Seriales en Stock (UNCLAIMED - Fabricadas pero en caja/sobre)
-  // ===========================================================================
-  const chapa1003 = await prisma.doorbell.create({
-    data: {
+    {
       serialNumber: 'UG-1003',
-      claimCode: '8492', // PIN de la tarjeta en el sobre cerrado
+      claimCode: '8492',
       status: DoorbellStatus.UNCLAIMED,
       slug: 'ug-1003',
+      name: null,
+      address: null,
+      activatedAt: null,
+      units: [],
     },
-  });
-
-  const chapa1004 = await prisma.doorbell.create({
-    data: {
+    {
       serialNumber: 'UG-1004',
       claimCode: '9150',
       status: DoorbellStatus.UNCLAIMED,
       slug: 'ug-1004',
+      name: null,
+      address: null,
+      activatedAt: null,
+      units: [],
     },
-  });
-
-  // ===========================================================================
-  // 4. Chapa Serial Suspendida (SUSPENDED - Falta de pago / Reporte de rotura)
-  // ===========================================================================
-  const chapa1005 = await prisma.doorbell.create({
-    data: {
+    {
       serialNumber: 'UG-1005',
       claimCode: '7788',
       status: DoorbellStatus.SUSPENDED,
       slug: 'ug-1005',
       name: 'Residencia Suspendida',
       address: 'Calle Falsa 123',
+      activatedAt: null,
+      units: [],
     },
+  ];
+
+  for (const plate of demoPlates) {
+    const existing = await prisma.doorbell.findUnique({
+      where: { serialNumber: plate.serialNumber },
+    });
+    if (existing) continue;
+
+    await prisma.doorbell.create({
+      data: {
+        serialNumber: plate.serialNumber,
+        claimCode: plate.claimCode,
+        status: plate.status,
+        slug: plate.slug,
+        name: plate.name,
+        address: plate.address,
+        activatedAt: plate.activatedAt,
+        units:
+          plate.units.length > 0
+            ? {
+                create: plate.units.map((u) => ({
+                  label: u.label,
+                  residents: { connect: { id: ariel.id } },
+                })),
+              }
+            : undefined,
+      },
+    });
+  }
+}
+
+async function importHardwareInventory() {
+  const items = loadInventoryJson();
+  if (items.length === 0) return;
+
+  const toInsert = items
+    .map((item) => {
+      const serialNumber = (item.serialNumber || item.serial || '').trim().toUpperCase();
+      const claimCode = (item.claimCode || item.pin || '').trim();
+      if (!serialNumber || !claimCode) return null;
+      return {
+        serialNumber,
+        claimCode,
+        status: DoorbellStatus.UNCLAIMED,
+        slug: serialNumber.toLowerCase(),
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  if (toInsert.length === 0) return;
+
+  const result = await prisma.doorbell.createMany({
+    data: toInsert,
+    skipDuplicates: true,
   });
 
-  console.log('✅ Base de datos poblada con hardware serializado:');
-  console.log(`   - Chapa ACTIVA (1 Unidad):    ID UG-1001 -> https://urgrowup.com/d/${chapa1001.serialNumber}`);
-  console.log(`   - Chapa ACTIVA (PH 4 Unid):   ID UG-1002 -> https://urgrowup.com/d/${chapa1002.serialNumber}`);
-  console.log(`   - Chapa SIN ACTIVAR (Stock):  ID UG-1003 -> https://urgrowup.com/d/${chapa1003.serialNumber} (PIN: 8492)`);
-  console.log(`   - Chapa SUSPENDIDA:           ID UG-1005 -> https://urgrowup.com/d/${chapa1005.serialNumber}`);
+  console.log(`📦 Inventario sincronizado: ${result.count} nuevas chapas UNCLAIMED importadas (duplicados omitidos).`);
+}
+
+async function main() {
+  console.log('🌱 Ejecutando seed idempotente para Hardware Serializado...');
+  await ensureDemoDoorbells();
+  await importHardwareInventory();
+  console.log('✅ Seed finalizado sin sobrescribir datos existentes.');
 }
 
 main()

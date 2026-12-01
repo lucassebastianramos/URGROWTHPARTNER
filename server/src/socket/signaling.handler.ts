@@ -6,9 +6,27 @@ import {
   SocketData,
 } from './signaling.types.js';
 import { callManager } from '../services/callManager.service.js';
-import { verifyResidentToken } from '../services/token.service.js';
+import { verifyCallToken } from '../services/token.service.js';
 
 type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>;
+
+function isAuthorizedForCall(socket: TypedSocket, callId: string, requiredRole?: 'visitor' | 'resident'): boolean {
+  if (!callId || socket.data.callId !== callId) {
+    socket.emit('error_message', {
+      code: 'UNAUTHORIZED_ROOM',
+      message: 'No estás autorizado para operar sobre esta llamada.',
+    });
+    return false;
+  }
+  if (requiredRole && socket.data.role !== requiredRole) {
+    socket.emit('error_message', {
+      code: 'FORBIDDEN_ROLE',
+      message: 'Tu rol en esta llamada no permite realizar esta acción.',
+    });
+    return false;
+  }
+  return true;
+}
 
 export function setupSignalingHandlers(
   io: SocketIOServer<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>
@@ -18,28 +36,33 @@ export function setupSignalingHandlers(
   io.on('connection', (socket: TypedSocket) => {
     console.log(`🔌 [Socket.io] Client connected: ${socket.id}`);
 
-    // Join room event
+    // Join room event (requires signed ephemeral JWT matching callId and role)
     socket.on('join_room', async ({ callId, role, token }) => {
       console.log(`📡 [Socket.io] join_room request: callId=${callId}, role=${role}`);
 
-      // Resident token validation
-      if (role === 'resident') {
-        if (!token) {
-          socket.emit('error_message', {
-            code: 'AUTH_REQUIRED',
-            message: 'Se requiere un token de acceso para atender la llamada.',
-          });
-          return;
-        }
+      if (role !== 'visitor' && role !== 'resident') {
+        socket.emit('error_message', {
+          code: 'INVALID_ROLE',
+          message: 'Rol de llamada inválido.',
+        });
+        return;
+      }
 
-        const verified = verifyResidentToken(token);
-        if (!verified || verified.callId !== callId) {
-          socket.emit('error_message', {
-            code: 'INVALID_TOKEN',
-            message: 'El token de autorización es inválido o ha expirado.',
-          });
-          return;
-        }
+      if (!token) {
+        socket.emit('error_message', {
+          code: 'AUTH_REQUIRED',
+          message: 'Se requiere un token de acceso válido para unirse a la llamada.',
+        });
+        return;
+      }
+
+      const verified = verifyCallToken(token, role);
+      if (!verified || verified.callId !== callId) {
+        socket.emit('error_message', {
+          code: 'INVALID_TOKEN',
+          message: 'El token de autorización es inválido o ha expirado.',
+        });
+        return;
       }
 
       const activeCall = callManager.getCall(callId);
@@ -47,6 +70,21 @@ export function setupSignalingHandlers(
         socket.emit('error_message', {
           code: 'CALL_NOT_FOUND',
           message: 'La sesión de llamada ya no se encuentra activa.',
+        });
+        return;
+      }
+
+      // Prevent role hijacking if another connected socket already holds this role
+      const existingRoleSocketId =
+        role === 'visitor' ? activeCall.visitorSocketId : activeCall.residentSocketId;
+      if (
+        existingRoleSocketId &&
+        existingRoleSocketId !== socket.id &&
+        io.sockets.sockets.get(existingRoleSocketId)?.connected
+      ) {
+        socket.emit('error_message', {
+          code: 'ROLE_OCCUPIED',
+          message: 'Ya existe una conexión activa para este participante en la llamada.',
         });
         return;
       }
@@ -75,8 +113,10 @@ export function setupSignalingHandlers(
       console.log(`✅ [Socket.io] ${role} joined ${roomName} (peers in room: ${room?.size || 1})`);
     });
 
-    // Resident clicks "Answer"
+    // Resident clicks "Answer" (only resident authorized in this room)
     socket.on('call_accept', async ({ callId }) => {
+      if (!isAuthorizedForCall(socket, callId, 'resident')) return;
+
       console.log(`📞 [Socket.io] call_accept received for call ${callId}`);
       const activeCall = callManager.getCall(callId);
       if (!activeCall) return;
@@ -91,30 +131,31 @@ export function setupSignalingHandlers(
 
     // WebRTC Offer
     socket.on('webrtc_offer', ({ callId, sdp }) => {
-      const roomName = `call:${callId}`;
-      socket.to(roomName).emit('webrtc_offer', { sdp });
+      if (!isAuthorizedForCall(socket, callId)) return;
+      socket.to(`call:${callId}`).emit('webrtc_offer', { sdp });
     });
 
     // WebRTC Answer
     socket.on('webrtc_answer', ({ callId, sdp }) => {
-      const roomName = `call:${callId}`;
-      socket.to(roomName).emit('webrtc_answer', { sdp });
+      if (!isAuthorizedForCall(socket, callId)) return;
+      socket.to(`call:${callId}`).emit('webrtc_answer', { sdp });
     });
 
     // ICE Candidate exchange
     socket.on('ice_candidate', ({ callId, candidate }) => {
-      const roomName = `call:${callId}`;
-      socket.to(roomName).emit('ice_candidate', { candidate });
+      if (!isAuthorizedForCall(socket, callId)) return;
+      socket.to(`call:${callId}`).emit('ice_candidate', { candidate });
     });
 
     // Microphone Mute toggle indication
     socket.on('mute_toggle', ({ callId, isMuted }) => {
-      const roomName = `call:${callId}`;
-      socket.to(roomName).emit('peer_mute_toggle', { isMuted });
+      if (!isAuthorizedForCall(socket, callId)) return;
+      socket.to(`call:${callId}`).emit('peer_mute_toggle', { isMuted });
     });
 
     // Explicit end call
     socket.on('end_call', async ({ callId, reason }) => {
+      if (!isAuthorizedForCall(socket, callId)) return;
       console.log(`🛑 [Socket.io] end_call received for ${callId}: reason=${reason || 'hangup'}`);
       await callManager.endCall(callId, reason || 'hangup');
     });

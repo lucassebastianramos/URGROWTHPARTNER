@@ -6,6 +6,7 @@ export interface UseWebRTCOptions {
   callId: string;
   role: 'visitor' | 'resident';
   token?: string;
+  iceServers?: RTCIceServer[];
   onCallAccepted?: () => void;
   onCallEnded?: (reason: string, durationSeconds?: number) => void;
   onCallMissed?: (message: string) => void;
@@ -13,7 +14,7 @@ export interface UseWebRTCOptions {
 }
 
 export function useWebRTC(options: UseWebRTCOptions) {
-  const { callId, role, token, onCallAccepted, onCallEnded, onCallMissed, onError } = options;
+  const { callId, role, token, iceServers, onCallAccepted, onCallEnded, onCallMissed, onError } = options;
 
   const [connectionState, setConnectionState] = useState<RTCPeerConnectionState>('new');
   const [isMuted, setIsMuted] = useState<boolean>(false);
@@ -31,10 +32,20 @@ export function useWebRTC(options: UseWebRTCOptions) {
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const iceCandidatesQueueRef = useRef<RTCIceCandidateInit[]>([]);
+  const iceRestartAttemptedRef = useRef<boolean>(false);
 
-  // Web Audio analysers for real-time speech meter
+  // Refs for latest props to avoid stale closures and spurious unmount cleanups
+  const callIdRef = useRef<string>(callId);
+  const tokenRef = useRef<string | undefined>(token);
+  const iceServersRef = useRef<RTCIceServer[] | undefined>(iceServers);
+  callIdRef.current = callId;
+  tokenRef.current = token;
+  iceServersRef.current = iceServers;
+
+  // Web Audio analysers for real-time speech meter (separate RAF handles for local & remote)
   const audioContextRef = useRef<AudioContext | null>(null);
-  const animFrameRef = useRef<number | null>(null);
+  const localAnimFrameRef = useRef<number | null>(null);
+  const remoteAnimFrameRef = useRef<number | null>(null);
 
   /**
    * Initializes local media stream.
@@ -129,14 +140,20 @@ export function useWebRTC(options: UseWebRTCOptions) {
 
         if (type === 'local') {
           setLocalAudioLevel(normalized);
+          localAnimFrameRef.current = requestAnimationFrame(checkLevel);
         } else {
           setRemoteAudioLevel(normalized);
+          remoteAnimFrameRef.current = requestAnimationFrame(checkLevel);
         }
-
-        animFrameRef.current = requestAnimationFrame(checkLevel);
       };
 
-      animFrameRef.current = requestAnimationFrame(checkLevel);
+      if (type === 'local') {
+        if (localAnimFrameRef.current) cancelAnimationFrame(localAnimFrameRef.current);
+        localAnimFrameRef.current = requestAnimationFrame(checkLevel);
+      } else {
+        if (remoteAnimFrameRef.current) cancelAnimationFrame(remoteAnimFrameRef.current);
+        remoteAnimFrameRef.current = requestAnimationFrame(checkLevel);
+      }
     } catch (e) {
       console.warn('Audio metering unavailable:', e);
     }
@@ -149,16 +166,35 @@ export function useWebRTC(options: UseWebRTCOptions) {
     if (pcRef.current) return pcRef.current;
 
     console.log('🔧 [WebRTC] Creating RTCPeerConnection...');
-    const pc = new RTCPeerConnection(CONFIG.RTC_CONFIG);
+    const rtcConfig: RTCConfiguration = {
+      ...CONFIG.RTC_CONFIG,
+      iceServers:
+        iceServersRef.current && iceServersRef.current.length > 0
+          ? iceServersRef.current
+          : CONFIG.RTC_CONFIG.iceServers,
+    };
+    const pc = new RTCPeerConnection(rtcConfig);
     pcRef.current = pc;
 
     // Monitor connection status
-    pc.onconnectionstatechange = () => {
+    pc.onconnectionstatechange = async () => {
       console.log(`📡 [WebRTC] Connection state changed: ${pc.connectionState}`);
       setConnectionState(pc.connectionState);
-      if (pc.connectionState === 'failed') {
-        console.warn('⚠️ [WebRTC] Connection failed, attempting ICE restart...');
-        pc.restartIce();
+      if (pc.connectionState === 'connected') {
+        iceRestartAttemptedRef.current = false;
+      } else if (pc.connectionState === 'failed' && role === 'visitor' && !iceRestartAttemptedRef.current) {
+        iceRestartAttemptedRef.current = true;
+        console.warn('⚠️ [WebRTC] Connection failed, renegotiating ICE restart offer...');
+        try {
+          const offer = await pc.createOffer({ iceRestart: true });
+          await pc.setLocalDescription(offer);
+          socketRef.current?.emit('webrtc_offer', {
+            callId: callIdRef.current,
+            sdp: offer,
+          });
+        } catch (err) {
+          console.error('❌ [WebRTC] ICE restart failed:', err);
+        }
       }
     };
 
@@ -170,7 +206,7 @@ export function useWebRTC(options: UseWebRTCOptions) {
     pc.onicecandidate = (event) => {
       if (event.candidate && socketRef.current) {
         socketRef.current.emit('ice_candidate', {
-          callId,
+          callId: callIdRef.current,
           candidate: event.candidate.toJSON(),
         });
       }
@@ -210,7 +246,7 @@ export function useWebRTC(options: UseWebRTCOptions) {
     });
 
     return pc;
-  }, [callId, getLocalMediaStream, setupAudioMeters]);
+  }, [role, getLocalMediaStream, setupAudioMeters]);
 
   /**
    * Sends WebRTC Offer (Initiated by Visitor when Call is accepted)
@@ -227,7 +263,7 @@ export function useWebRTC(options: UseWebRTCOptions) {
 
       if (socketRef.current) {
         socketRef.current.emit('webrtc_offer', {
-          callId,
+          callId: callIdRef.current,
           sdp: offer,
         });
       }
@@ -235,13 +271,77 @@ export function useWebRTC(options: UseWebRTCOptions) {
       console.error('❌ [WebRTC] Error sending offer:', err);
       if (onError) onError('Error al generar la señal de comunicación.');
     }
-  }, [callId, createPeerConnection, onError]);
+  }, [createPeerConnection, onError]);
+
+  /**
+   * Hang up and clean up all media tracks & sockets
+   */
+  const hangup = useCallback((reason: string = 'hangup') => {
+    console.log(`🛑 [WebRTC] Cleaning up call resources (${reason})...`);
+
+    if (socketRef.current) {
+      if (socketRef.current.connected && callIdRef.current) {
+        socketRef.current.emit('end_call', { callId: callIdRef.current, reason });
+      }
+      socketRef.current.disconnect();
+      socketRef.current = null;
+    }
+
+    // Stop all local tracks (both microphone and camera)
+    if (localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach((track) => track.stop());
+      localStreamRef.current = null;
+    }
+
+    if (remoteStreamRef.current) {
+      remoteStreamRef.current.getTracks().forEach((track) => track.stop());
+      remoteStreamRef.current = null;
+    }
+
+    if (remoteAudioRef.current) remoteAudioRef.current.srcObject = null;
+    if (remoteVideoRef.current) remoteVideoRef.current.srcObject = null;
+    if (localVideoRef.current) localVideoRef.current.srcObject = null;
+
+    if (pcRef.current) {
+      pcRef.current.close();
+      pcRef.current = null;
+    }
+
+    iceCandidatesQueueRef.current = [];
+    iceRestartAttemptedRef.current = false;
+
+    if (localAnimFrameRef.current) {
+      cancelAnimationFrame(localAnimFrameRef.current);
+      localAnimFrameRef.current = null;
+    }
+
+    if (remoteAnimFrameRef.current) {
+      cancelAnimationFrame(remoteAnimFrameRef.current);
+      remoteAnimFrameRef.current = null;
+    }
+
+    if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+      audioContextRef.current.close().catch(() => {});
+      audioContextRef.current = null;
+    }
+
+    setConnectionState('closed');
+    setIsMuted(false);
+    setPeerMuted(false);
+    setHasRemoteVideo(false);
+    setHasLocalVideo(false);
+    setLocalAudioLevel(0);
+    setRemoteAudioLevel(0);
+  }, []);
+
+  const hangupRef = useRef(hangup);
+  hangupRef.current = hangup;
 
   /**
    * Connects to Socket.io and establishes signaling room
    */
   const connectSignaling = useCallback(() => {
-    if (socketRef.current) return;
+    if (socketRef.current || !callIdRef.current) return;
 
     console.log(`🔌 [Socket.io] Connecting to ${CONFIG.SOCKET_URL}...`);
     const socket = io(CONFIG.SOCKET_URL, {
@@ -253,14 +353,14 @@ export function useWebRTC(options: UseWebRTCOptions) {
     socket.on('connect', () => {
       console.log(`✅ [Socket.io] Connected with socket ID: ${socket.id}`);
       socket.emit('join_room', {
-        callId,
+        callId: callIdRef.current,
         role,
-        token,
+        token: tokenRef.current,
       });
     });
 
     socket.on('joined_room', (data) => {
-      console.log(`🚪 [Socket.io] Successfully joined room call:${callId}`, data);
+      console.log(`🚪 [Socket.io] Successfully joined room call:${callIdRef.current}`, data);
     });
 
     socket.on('call_accepted', () => {
@@ -290,7 +390,7 @@ export function useWebRTC(options: UseWebRTCOptions) {
         await pc.setLocalDescription(answer);
 
         socket.emit('webrtc_answer', {
-          callId,
+          callId: callIdRef.current,
           sdp: answer,
         });
         console.log('📤 [WebRTC] Answer generated and sent.');
@@ -335,20 +435,20 @@ export function useWebRTC(options: UseWebRTCOptions) {
     socket.on('call_missed', ({ message }) => {
       console.log('⏱️ [WebRTC] Call missed:', message);
       if (onCallMissed) onCallMissed(message);
-      hangup('missed');
+      hangupRef.current('missed');
     });
 
     socket.on('call_ended', ({ reason, durationSeconds }) => {
       console.log(`🛑 [WebRTC] Call ended by peer: reason=${reason}`);
       if (onCallEnded) onCallEnded(reason, durationSeconds);
-      hangup(reason);
+      hangupRef.current(reason);
     });
 
     socket.on('error_message', ({ message }) => {
       console.error('❌ [Socket.io] Error:', message);
       if (onError) onError(message);
     });
-  }, [callId, role, token, onCallAccepted, onCallEnded, onCallMissed, onError, sendOffer, createPeerConnection]);
+  }, [role, onCallAccepted, onCallEnded, onCallMissed, onError, sendOffer, createPeerConnection]);
 
   /**
    * Accepts call (Invoked by resident clicking "Atender")
@@ -356,10 +456,10 @@ export function useWebRTC(options: UseWebRTCOptions) {
   const acceptIncomingCall = useCallback(async () => {
     if (socketRef.current) {
       console.log('📞 [WebRTC] Emitting call_accept...');
-      socketRef.current.emit('call_accept', { callId });
+      socketRef.current.emit('call_accept', { callId: callIdRef.current });
       await getLocalMediaStream();
     }
-  }, [callId, getLocalMediaStream]);
+  }, [getLocalMediaStream]);
 
   /**
    * Toggles microphone mute state
@@ -375,58 +475,18 @@ export function useWebRTC(options: UseWebRTCOptions) {
 
       if (socketRef.current) {
         socketRef.current.emit('mute_toggle', {
-          callId,
+          callId: callIdRef.current,
           isMuted: newMuteState,
         });
       }
     }
-  }, [callId]);
-
-  /**
-   * Hang up and clean up all media tracks & sockets
-   */
-  const hangup = useCallback((reason: string = 'hangup') => {
-    console.log(`🛑 [WebRTC] Cleaning up call resources (${reason})...`);
-
-    if (socketRef.current && socketRef.current.connected) {
-      socketRef.current.emit('end_call', { callId, reason });
-      socketRef.current.disconnect();
-      socketRef.current = null;
-    }
-
-    // Stop all local tracks (both microphone and camera)
-    if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach((track) => track.stop());
-      localStreamRef.current = null;
-    }
-
-    if (pcRef.current) {
-      pcRef.current.close();
-      pcRef.current = null;
-    }
-
-    if (animFrameRef.current) {
-      cancelAnimationFrame(animFrameRef.current);
-      animFrameRef.current = null;
-    }
-
-    if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
-      audioContextRef.current.close().catch(() => {});
-      audioContextRef.current = null;
-    }
-
-    setConnectionState('closed');
-    setHasRemoteVideo(false);
-    setHasLocalVideo(false);
-    setLocalAudioLevel(0);
-    setRemoteAudioLevel(0);
-  }, [callId]);
+  }, []);
 
   useEffect(() => {
     return () => {
-      hangup('unmount');
+      hangupRef.current('unmount');
     };
-  }, [hangup]);
+  }, []);
 
   return {
     remoteAudioRef,
@@ -439,6 +499,7 @@ export function useWebRTC(options: UseWebRTCOptions) {
     peerMuted,
     localAudioLevel,
     remoteAudioLevel,
+    prepareMedia: getLocalMediaStream,
     connectSignaling,
     acceptIncomingCall,
     toggleMute,

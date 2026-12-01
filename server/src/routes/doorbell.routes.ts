@@ -1,8 +1,37 @@
 import { Router, Request, Response } from 'express';
+import crypto from 'crypto';
+import { z } from 'zod';
 import { prisma } from '../db/prisma.js';
 import { DoorbellStatus } from '@prisma/client';
+import { activateRateLimiter } from '../services/rateLimiter.service.js';
+import { getClientIp } from '../utils/network.js';
 
 export const doorbellRouter = Router();
+export const doorbellSlugRouter = Router();
+
+const unitInputSchema = z.union([
+  z.string().trim().min(1).max(60),
+  z.object({
+    label: z.string().trim().min(1).max(60),
+    floor: z.string().trim().max(20).optional(),
+  }),
+]);
+
+const activateDoorbellSchema = z.object({
+  claimCode: z.string().trim().min(4, 'Debes proporcionar el PIN de activación de 4 dígitos.').max(12),
+  name: z.string().trim().min(1, 'Debes indicar el nombre de la propiedad o timbre.').max(120),
+  address: z.string().trim().max(200).optional(),
+  residentName: z.string().trim().max(100).optional(),
+  telegramChatId: z.string().trim().regex(/^-?\d+$/, 'El Telegram Chat ID debe ser numérico.').optional(),
+  units: z.array(unitInputSchema).max(100).optional(),
+});
+
+function timingSafeMatch(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 /**
  * Normalizes input serial or slug
@@ -96,17 +125,26 @@ async function handleActivateDoorbell(req: Request, res: Response): Promise<void
   try {
     const rawSerial = req.params.serial;
     const serialUpper = cleanIdentifier(rawSerial);
-    const { claimCode, name, address, residentName, telegramChatId, units } = req.body;
+    const clientIp = getClientIp(req);
 
-    if (!claimCode || typeof claimCode !== 'string') {
-      res.status(400).json({ error: 'Debes proporcionar el PIN de activación de 4 dígitos.' });
+    // Anti-brute-force rate limiting on activation PIN attempts
+    const rateCheck = activateRateLimiter.check(clientIp, serialUpper);
+    if (!rateCheck.allowed) {
+      res.status(429).json({
+        error: `Demasiados intentos de activación. Por favor espera ${rateCheck.resetInSeconds} segundos antes de reintentar.`,
+        retryAfter: rateCheck.resetInSeconds,
+      });
       return;
     }
 
-    if (!name || typeof name !== 'string') {
-      res.status(400).json({ error: 'Debes indicar el nombre de la propiedad o timbre.' });
+    const parsed = activateDoorbellSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstError = parsed.error.issues[0]?.message || 'Datos de activación inválidos.';
+      res.status(400).json({ error: firstError });
       return;
     }
+
+    const { claimCode, name, address, residentName, telegramChatId, units } = parsed.data;
 
     // Lookup doorbell
     const doorbell = await prisma.doorbell.findUnique({
@@ -123,8 +161,13 @@ async function handleActivateDoorbell(req: Request, res: Response): Promise<void
       return;
     }
 
-    // Security check: Match PIN code
-    if (doorbell.claimCode.trim() !== claimCode.trim()) {
+    if (doorbell.status === DoorbellStatus.SUSPENDED) {
+      res.status(403).json({ error: 'Esta chapa se encuentra suspendida y no puede activarse.' });
+      return;
+    }
+
+    // Security check: Constant-time match for PIN code
+    if (!timingSafeMatch(doorbell.claimCode.trim(), claimCode.trim())) {
       res.status(401).json({
         error: 'El código PIN de activación es incorrecto. Verifica la tarjeta dentro del sobre.',
       });
@@ -133,12 +176,12 @@ async function handleActivateDoorbell(req: Request, res: Response): Promise<void
 
     // Parse units (default to single unit "Recepción" or custom units array)
     const unitList: { label: string; floor?: string }[] = [];
-    if (Array.isArray(units) && units.length > 0) {
+    if (units && units.length > 0) {
       for (const u of units) {
-        if (typeof u === 'string' && u.trim()) {
-          unitList.push({ label: u.trim() });
-        } else if (typeof u === 'object' && u.label) {
-          unitList.push({ label: String(u.label).trim(), floor: u.floor ? String(u.floor) : undefined });
+        if (typeof u === 'string') {
+          unitList.push({ label: u });
+        } else {
+          unitList.push({ label: u.label, floor: u.floor });
         }
       }
     }
@@ -248,9 +291,13 @@ async function handleGetBySlug(req: Request, res: Response): Promise<void> {
   }
 }
 
-// Routes
+// Explicit routes mounted under /api (no wildcard /:slug here to prevent route shadowing)
 doorbellRouter.get('/d/:serial', handleGetBySerial);
 doorbellRouter.post('/d/:serial/activate', handleActivateDoorbell);
-
 doorbellRouter.get('/v/:slug', handleGetBySlug);
-doorbellRouter.get('/:slug', handleGetBySlug);
+
+// Dedicated router mounted under /api/doorbells
+doorbellSlugRouter.get('/d/:serial', handleGetBySerial);
+doorbellSlugRouter.post('/d/:serial/activate', handleActivateDoorbell);
+doorbellSlugRouter.get('/v/:slug', handleGetBySlug);
+doorbellSlugRouter.get('/:slug', handleGetBySlug);

@@ -25,6 +25,32 @@ class CallManager {
   }
 
   /**
+   * Reconciles orphaned RINGING or CONNECTED sessions left in DB after a server restart
+   */
+  public async reconcileStaleCalls(): Promise<void> {
+    const now = new Date();
+    try {
+      const [missedRes, completedRes] = await Promise.all([
+        prisma.callSession.updateMany({
+          where: { status: 'RINGING' },
+          data: { status: 'MISSED', endedAt: now },
+        }),
+        prisma.callSession.updateMany({
+          where: { status: 'CONNECTED' },
+          data: { status: 'COMPLETED', endedAt: now },
+        }),
+      ]);
+
+      const total = missedRes.count + completedRes.count;
+      if (total > 0) {
+        console.log(`🧹 [CallManager] Reconciled ${total} stale call session(s) from previous run.`);
+      }
+    } catch (error) {
+      console.error('❌ [CallManager] Failed to reconcile stale call sessions:', error);
+    }
+  }
+
+  /**
    * Check if a unit currently has an ongoing or ringing call
    */
   public hasActiveCallForUnit(unitId: string): boolean {

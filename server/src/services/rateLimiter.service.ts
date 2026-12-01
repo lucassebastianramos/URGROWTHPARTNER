@@ -4,7 +4,7 @@ interface RateLimitRecord {
   timestamps: number[];
 }
 
-class SlidingWindowRateLimiter {
+export class SlidingWindowRateLimiter {
   private records: Map<string, RateLimitRecord> = new Map();
   private maxAttempts: number;
   private windowMs: number;
@@ -74,4 +74,9 @@ class SlidingWindowRateLimiter {
 export const callRateLimiter = new SlidingWindowRateLimiter(
   ENV.RATE_LIMIT_MAX_CALLS,
   ENV.RATE_LIMIT_WINDOW_SECONDS
+);
+
+export const activateRateLimiter = new SlidingWindowRateLimiter(
+  ENV.ACTIVATE_RATE_LIMIT_MAX,
+  ENV.ACTIVATE_RATE_LIMIT_WINDOW_SECONDS
 );

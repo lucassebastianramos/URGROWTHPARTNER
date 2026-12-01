@@ -48,6 +48,8 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
   // Call states: 'idle' | 'ringing' | 'connected' | 'missed' | 'busy' | 'ended' | 'error'
   const [callState, setCallState] = useState<StatusType>('idle');
   const [callId, setCallId] = useState<string | null>(null);
+  const [visitorToken, setVisitorToken] = useState<string | null>(null);
+  const [iceServers, setIceServers] = useState<RTCIceServer[] | undefined>(undefined);
   const [secondsRemaining, setSecondsRemaining] = useState<number>(45);
   const [callDuration, setCallDuration] = useState<number>(0);
 
@@ -83,6 +85,8 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
       stopRingingTone();
       playBusyTone();
       setCallState('ended');
+      setCallId(null);
+      setVisitorToken(null);
       if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
       if (durationIntervalRef.current) clearInterval(durationIntervalRef.current);
       if (duration !== undefined) setCallDuration(duration);
@@ -96,6 +100,8 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
       stopRingingTone();
       playBusyTone();
       setCallState('missed');
+      setCallId(null);
+      setVisitorToken(null);
       setErrorMsg(msg || 'No hubo respuesta. El residente no está disponible.');
       if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
     },
@@ -120,12 +126,15 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
     peerMuted,
     localAudioLevel,
     remoteAudioLevel,
+    prepareMedia,
     connectSignaling,
     toggleMute,
     hangup,
   } = useWebRTC({
     callId: callId || '',
     role: 'visitor',
+    token: visitorToken || undefined,
+    iceServers,
     onCallAccepted: handleCallAccepted,
     onCallEnded: handleCallEnded,
     onCallMissed: handleCallMissed,
@@ -165,12 +174,19 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
     };
   }, [slug]);
 
-  // Connect signaling when callId is assigned and state is ringing
+  // Connect signaling when callId + visitorToken are assigned and state is ringing
   useEffect(() => {
-    if (callId && callState === 'ringing') {
+    if (callId && visitorToken && callState === 'ringing') {
       connectSignaling();
     }
-  }, [callId, callState, connectSignaling]);
+  }, [callId, visitorToken, callState, connectSignaling]);
+
+  useEffect(() => {
+    return () => {
+      if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
+      if (durationIntervalRef.current) clearInterval(durationIntervalRef.current);
+    };
+  }, []);
 
   // Handle Ringing the selected unit
   const handleStartCall = async () => {
@@ -184,8 +200,17 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
     // 2. Feedback acústico campanada
     playDoorbellChime();
 
+    // 3. Solicitar permisos de cámara/micrófono dentro del gesto táctil
     try {
-      // 3. Disparar llamada al backend para la unidad seleccionada
+      await prepareMedia();
+    } catch {
+      playBusyTone();
+      setCallState('error');
+      return;
+    }
+
+    try {
+      // 4. Disparar llamada al backend para la unidad seleccionada
       const res = await fetch(`${CONFIG.API_BASE_URL}/calls/initiate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -195,6 +220,7 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
       const data = await res.json();
 
       if (res.status === 429) {
+        hangup('rate_limited');
         playBusyTone();
         setCallState('error');
         setErrorMsg(data.error || 'Demasiados intentos. Espera un momento.');
@@ -202,6 +228,7 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
       }
 
       if (res.status === 409) {
+        hangup('busy');
         playBusyTone();
         setCallState('busy');
         setErrorMsg(data.error || 'La unidad se encuentra ocupada actualmente.');
@@ -209,6 +236,7 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
       }
 
       if (!res.ok || !data.success) {
+        hangup('initiate_failed');
         playBusyTone();
         setCallState('error');
         setErrorMsg(data.error || 'Error al iniciar la llamada.');
@@ -216,6 +244,10 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
       }
 
       // Success: Iniciar timbrado
+      if (Array.isArray(data.iceServers)) {
+        setIceServers(data.iceServers);
+      }
+      setVisitorToken(data.visitorToken || null);
       setCallId(data.callId);
       setCallState('ringing');
       setSecondsRemaining(data.timeoutSeconds || 45);
@@ -239,6 +271,7 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
       }, 1000);
     } catch (err) {
       console.error('Ring error:', err);
+      hangup('network_error');
       playBusyTone();
       setCallState('error');
       setErrorMsg('Error de red al intentar llamar.');
@@ -252,6 +285,8 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
     if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
     if (durationIntervalRef.current) clearInterval(durationIntervalRef.current);
     hangup('visitor_cancelled');
+    setCallId(null);
+    setVisitorToken(null);
     setCallState('idle');
   };
 

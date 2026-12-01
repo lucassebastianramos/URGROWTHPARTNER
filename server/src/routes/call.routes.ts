@@ -1,25 +1,18 @@
 import { Router, Request, Response } from 'express';
+import { z } from 'zod';
 import { prisma } from '../db/prisma.js';
 import { callRateLimiter } from '../services/rateLimiter.service.js';
 import { callManager } from '../services/callManager.service.js';
-import { generateResidentToken, verifyResidentToken } from '../services/token.service.js';
+import { generateCallToken, generateResidentToken, verifyResidentToken } from '../services/token.service.js';
 import { sendTelegramCallAlert } from '../services/telegram.service.js';
-import { ENV } from '../config/env.js';
+import { ENV, getIceServers } from '../config/env.js';
+import { getClientIp } from '../utils/network.js';
 
 export const callRouter = Router();
 
-function getClientIp(req: Request): string {
-  const cfConnectingIp = req.headers['cf-connecting-ip'] as string;
-  if (cfConnectingIp) return cfConnectingIp;
-
-  const forwardedFor = req.headers['x-forwarded-for'] as string;
-  if (forwardedFor) {
-    const firstIp = forwardedFor.split(',')[0].trim();
-    if (firstIp) return firstIp;
-  }
-
-  return req.ip || req.socket.remoteAddress || '127.0.0.1';
-}
+const initiateCallSchema = z.object({
+  unitId: z.string().uuid('El identificador de unidad (unitId) debe ser un UUID válido.'),
+});
 
 /**
  * POST /api/calls/initiate
@@ -27,12 +20,13 @@ function getClientIp(req: Request): string {
  */
 callRouter.post('/initiate', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { unitId } = req.body;
-    if (!unitId || typeof unitId !== 'string') {
-      res.status(400).json({ error: 'Se requiere el identificador de la unidad (unitId).' });
+    const parsed = initiateCallSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Se requiere el identificador de la unidad (unitId).' });
       return;
     }
 
+    const { unitId } = parsed.data;
     const visitorIp = getClientIp(req);
 
     // 1. Anti-Spam Rate Limit check (max 2 attempts per minute per IP for same unit)
@@ -99,8 +93,9 @@ callRouter.post('/initiate', async (req: Request, res: Response): Promise<void> 
       doorbellName,
     });
 
-    // 6. Generate signed ephemeral resident token
+    // 6. Generate signed ephemeral tokens for both resident and visitor
     const residentToken = generateResidentToken(callSession.id, unit.id);
+    const visitorToken = generateCallToken(callSession.id, unit.id, 'visitor');
     const residentCallUrl = `${ENV.APP_URL}/call/${callSession.id}?token=${residentToken}`;
 
     // 7. Dispatch instant Telegram notification with videovisor link to unit residents
@@ -121,11 +116,13 @@ callRouter.post('/initiate', async (req: Request, res: Response): Promise<void> 
     res.status(201).json({
       success: true,
       callId: callSession.id,
+      visitorToken,
       doorbellName,
       unitLabel: unit.label,
       status: 'RINGING',
       timeoutSeconds: ENV.CALL_TIMEOUT_SECONDS,
       stunServer: ENV.STUN_SERVER_URL,
+      iceServers: getIceServers(),
     });
   } catch (error) {
     console.error('❌ [API] Error initiating call:', error);
@@ -199,6 +196,7 @@ callRouter.get('/:callId/validate', async (req: Request, res: Response): Promise
       startedAt: session.startedAt,
       isTerminal,
       stunServer: ENV.STUN_SERVER_URL,
+      iceServers: getIceServers(),
     });
   } catch (error) {
     console.error('❌ [API] Error validating resident call token:', error);
