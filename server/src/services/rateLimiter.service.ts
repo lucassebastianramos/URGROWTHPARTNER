@@ -80,3 +80,8 @@ export const activateRateLimiter = new SlidingWindowRateLimiter(
   ENV.ACTIVATE_RATE_LIMIT_MAX,
   ENV.ACTIVATE_RATE_LIMIT_WINDOW_SECONDS
 );
+
+export const loginRateLimiter = new SlidingWindowRateLimiter(
+  ENV.LOGIN_RATE_LIMIT_MAX,
+  ENV.LOGIN_RATE_LIMIT_WINDOW_SECONDS
+);

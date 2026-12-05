@@ -14,6 +14,7 @@ export const ENV = {
   DATABASE_URL: process.env.DATABASE_URL || 'postgresql://doorbell_user:doorbell_secure_pass_2026@localhost:5432/doorbell_db?schema=public',
   JWT_SECRET: process.env.JWT_SECRET || DEFAULT_DEV_JWT_SECRET,
   TOKEN_EXPIRES_IN_SECONDS: parseInt(process.env.TOKEN_EXPIRES_IN_SECONDS || '600', 10), // 10 minutes
+  AUTH_TOKEN_EXPIRES_IN_SECONDS: parseInt(process.env.AUTH_TOKEN_EXPIRES_IN_SECONDS || '604800', 10), // 7 days
   TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN || '',
   TELEGRAM_DEFAULT_CHAT_ID: process.env.TELEGRAM_DEFAULT_CHAT_ID || '',
   CALL_TIMEOUT_SECONDS: parseInt(process.env.CALL_TIMEOUT_SECONDS || '45', 10),
@@ -21,6 +22,8 @@ export const ENV = {
   RATE_LIMIT_WINDOW_SECONDS: parseInt(process.env.RATE_LIMIT_WINDOW_SECONDS || '60', 10),
   ACTIVATE_RATE_LIMIT_MAX: parseInt(process.env.ACTIVATE_RATE_LIMIT_MAX || '5', 10),
   ACTIVATE_RATE_LIMIT_WINDOW_SECONDS: parseInt(process.env.ACTIVATE_RATE_LIMIT_WINDOW_SECONDS || '900', 10),
+  LOGIN_RATE_LIMIT_MAX: parseInt(process.env.LOGIN_RATE_LIMIT_MAX || '10', 10),
+  LOGIN_RATE_LIMIT_WINDOW_SECONDS: parseInt(process.env.LOGIN_RATE_LIMIT_WINDOW_SECONDS || '900', 10),
   TRUST_PROXY: process.env.TRUST_PROXY ? process.env.TRUST_PROXY === 'true' : process.env.NODE_ENV === 'production',
   STUN_SERVER_URL: process.env.STUN_SERVER_URL || 'stun:stun.l.google.com:19302',
   TURN_SERVER_URL: process.env.TURN_SERVER_URL || '',

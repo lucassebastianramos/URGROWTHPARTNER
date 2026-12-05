@@ -1,7 +1,8 @@
-import { PrismaClient, DoorbellStatus } from '@prisma/client';
+import { PrismaClient, DoorbellStatus, UserRole } from '@prisma/client';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { hashPassword } from '../src/services/password.service.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -39,20 +40,68 @@ function loadInventoryJson(): InventoryItem[] {
   return [];
 }
 
-async function ensureDemoDoorbells() {
+async function ensureDemoAccounts() {
+  const defaultChatId = process.env.TELEGRAM_CHAT_ID || process.env.TELEGRAM_DEFAULT_CHAT_ID || null;
+
+  // 1. Administrador SaaS
+  const adminEmail = process.env.SEED_ADMIN_EMAIL || 'admin@urgrowup.com';
+  const adminPassword = process.env.SEED_ADMIN_PASSWORD || 'AdminUrGrowUp2026!';
+  let admin = await prisma.user.findUnique({ where: { email: adminEmail } });
+  if (!admin) {
+    admin = await prisma.user.create({
+      data: {
+        name: 'Administrador UrGrowUp',
+        email: adminEmail,
+        passwordHash: hashPassword(adminPassword),
+        role: UserRole.ADMIN,
+      },
+    });
+    console.log(`🛡️ Usuario ADMIN creado: ${adminEmail}`);
+  }
+
+  // 2. Comprador / Dueño de Local Demo
+  const ownerEmail = process.env.SEED_OWNER_EMAIL || 'local@urgrowup.com';
+  const ownerPassword = process.env.SEED_OWNER_PASSWORD || 'LocalUrGrowUp2026!';
+  let owner = await prisma.user.findUnique({ where: { email: ownerEmail } });
+  if (!owner) {
+    owner = await prisma.user.create({
+      data: {
+        name: 'Ariel Vieyra (Local Demo)',
+        email: ownerEmail,
+        passwordHash: hashPassword(ownerPassword),
+        role: UserRole.OWNER,
+        telegramChatId: defaultChatId,
+      },
+    });
+    console.log(`🏪 Usuario OWNER (Local) creado: ${ownerEmail}`);
+  }
+
+  return { admin, owner, defaultChatId };
+}
+
+async function ensureDemoDoorbells(ownerId: string, defaultChatId: string | null) {
   const existingCount = await prisma.doorbell.count();
   if (existingCount > 0 && process.env.FORCE_SEED_DEMO !== 'true') {
+    // Si UG-1001 o UG-1002 existen sin dueño asignado, vincularlas al Owner demo
+    await prisma.doorbell.updateMany({
+      where: {
+        serialNumber: { in: ['UG-1001', 'UG-1002'] },
+        ownerId: null,
+      },
+      data: { ownerId },
+    });
     console.log(`ℹ️ La base de datos ya contiene ${existingCount} chapas. Se omiten demos para preservar datos existentes.`);
     return;
   }
 
-  const defaultChatId = process.env.TELEGRAM_CHAT_ID || process.env.TELEGRAM_DEFAULT_CHAT_ID || null;
-
-  let ariel = await prisma.user.findFirst({ where: { name: 'Ariel Vieyra' } });
+  let ariel = await prisma.user.findFirst({
+    where: { name: 'Ariel Vieyra', role: UserRole.RESIDENT },
+  });
   if (!ariel) {
     ariel = await prisma.user.create({
       data: {
         name: 'Ariel Vieyra',
+        role: UserRole.RESIDENT,
         telegramChatId: defaultChatId,
       },
     });
@@ -66,6 +115,7 @@ async function ensureDemoDoorbells() {
       slug: 'oficina',
       name: 'Oficina Central',
       address: 'Av. Corrientes 1500, CABA',
+      ownerId,
       activatedAt: new Date(),
       units: [{ label: 'Recepción' }],
     },
@@ -76,6 +126,7 @@ async function ensureDemoDoorbells() {
       slug: 'ph-brown',
       name: 'Complejo Brown 1200',
       address: 'Almirante Brown 1200, Ramos Mejía',
+      ownerId,
       activatedAt: new Date(),
       units: [
         { label: 'Casa Frente' },
@@ -91,6 +142,7 @@ async function ensureDemoDoorbells() {
       slug: 'ug-1003',
       name: null,
       address: null,
+      ownerId: null,
       activatedAt: null,
       units: [],
     },
@@ -101,6 +153,7 @@ async function ensureDemoDoorbells() {
       slug: 'ug-1004',
       name: null,
       address: null,
+      ownerId: null,
       activatedAt: null,
       units: [],
     },
@@ -111,6 +164,7 @@ async function ensureDemoDoorbells() {
       slug: 'ug-1005',
       name: 'Residencia Suspendida',
       address: 'Calle Falsa 123',
+      ownerId: null,
       activatedAt: null,
       units: [],
     },
@@ -130,6 +184,7 @@ async function ensureDemoDoorbells() {
         slug: plate.slug,
         name: plate.name,
         address: plate.address,
+        ownerId: plate.ownerId,
         activatedAt: plate.activatedAt,
         units:
           plate.units.length > 0
@@ -174,8 +229,9 @@ async function importHardwareInventory() {
 }
 
 async function main() {
-  console.log('🌱 Ejecutando seed idempotente para Hardware Serializado...');
-  await ensureDemoDoorbells();
+  console.log('🌱 Ejecutando seed idempotente para Hardware Serializado y Cuentas...');
+  const { owner, defaultChatId } = await ensureDemoAccounts();
+  await ensureDemoDoorbells(owner.id, defaultChatId);
   await importHardwareInventory();
   console.log('✅ Seed finalizado sin sobrescribir datos existentes.');
 }

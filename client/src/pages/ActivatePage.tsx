@@ -11,8 +11,10 @@ import {
   Send,
   Home,
   QrCode,
+  Store,
 } from 'lucide-react';
 import { CONFIG } from '../config.js';
+import { useAuth, navigateTo } from '../context/AuthContext.js';
 
 interface ActivatePageProps {
   initialSerial?: string;
@@ -20,12 +22,17 @@ interface ActivatePageProps {
 }
 
 export const ActivatePage: React.FC<ActivatePageProps> = ({ initialSerial, onActivated }) => {
+  const { user, token, setSession } = useAuth();
   const [serial, setSerial] = useState<string>(initialSerial || '');
   const [claimCode, setClaimCode] = useState<string>('');
   const [propertyName, setPropertyName] = useState<string>('');
   const [address, setAddress] = useState<string>('');
-  const [residentName, setResidentName] = useState<string>('');
-  const [telegramChatId, setTelegramChatId] = useState<string>('');
+  const [residentName, setResidentName] = useState<string>(user?.name || '');
+  const [telegramChatId, setTelegramChatId] = useState<string>(user?.telegramChatId || '');
+
+  const [createOwnerAccount, setCreateOwnerAccount] = useState<boolean>(false);
+  const [ownerEmail, setOwnerEmail] = useState<string>('');
+  const [ownerPassword, setOwnerPassword] = useState<string>('');
 
   const [propertyType, setPropertyType] = useState<'single' | 'multi'>('single');
   const [units, setUnits] = useState<string[]>(['Casa Frente', 'Casa Fondo']);
@@ -70,16 +77,26 @@ export const ActivatePage: React.FC<ActivatePageProps> = ({ initialSerial, onAct
 
     try {
       const payloadUnits = propertyType === 'single' ? ['Recepción'] : units;
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
 
       const res = await fetch(`${CONFIG.API_BASE_URL}/d/${cleanSerial}/activate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           claimCode: claimCode.trim(),
           name: propertyName.trim(),
           address: address.trim() || undefined,
           residentName: residentName.trim() || undefined,
           telegramChatId: telegramChatId.trim() || undefined,
+          ...(!user && createOwnerAccount
+            ? {
+                ownerEmail: ownerEmail.trim() || undefined,
+                ownerPassword: ownerPassword || undefined,
+              }
+            : {}),
           units: payloadUnits,
         }),
       });
@@ -89,6 +106,10 @@ export const ActivatePage: React.FC<ActivatePageProps> = ({ initialSerial, onAct
       if (!res.ok || !data.success) {
         setErrorMsg(data.error || 'Error al activar el timbre.');
         return;
+      }
+
+      if (data.authToken && data.user) {
+        setSession(data.authToken, data.user);
       }
 
       setSuccess(true);
@@ -118,12 +139,23 @@ export const ActivatePage: React.FC<ActivatePageProps> = ({ initialSerial, onAct
           La chapa metálica <span className="font-mono text-emerald-400 font-bold">{serial.toUpperCase()}</span> ya está vinculada y lista para recibir llamadas con videovisor.
         </p>
 
-        <a
-          href={`/d/${serial.toUpperCase()}`}
-          className="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-400 text-slate-950 font-bold text-sm hover:brightness-110 active:scale-95 transition shadow-xl shadow-emerald-950/80"
-        >
-          Probar Timbre Ahora
-        </a>
+        <div className="w-full space-y-2.5">
+          <a
+            href={`/d/${serial.toUpperCase()}`}
+            className="block w-full py-3.5 px-6 rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-400 text-slate-950 font-bold text-sm hover:brightness-110 active:scale-95 transition shadow-xl shadow-emerald-950/80"
+          >
+            Probar Timbre Ahora
+          </a>
+          {(user || createOwnerAccount) && (
+            <button
+              type="button"
+              onClick={() => navigateTo('/panel')}
+              className="w-full py-3 px-6 rounded-2xl bg-slate-900 border border-slate-800 text-emerald-400 font-bold text-xs hover:bg-slate-800 transition"
+            >
+              Ir a Mi Panel de Local
+            </button>
+          )}
+        </div>
       </div>
     );
   }
@@ -321,6 +353,49 @@ export const ActivatePage: React.FC<ActivatePageProps> = ({ initialSerial, onAct
             />
           </div>
         </div>
+
+        {/* 5. Cuenta de Gestión del Local (Opcional o vinculada si ya inició sesión) */}
+        {user ? (
+          <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-300 flex items-center gap-2">
+            <Store className="w-4 h-4 flex-shrink-0 text-emerald-400" />
+            <span>
+              Se vinculará a tu cuenta: <strong className="font-mono">{user.email}</strong>
+            </span>
+          </div>
+        ) : (
+          <div className="p-3.5 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-2.5">
+            <label className="flex items-center gap-2 text-xs font-bold text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={createOwnerAccount}
+                onChange={(e) => setCreateOwnerAccount(e.target.checked)}
+                className="rounded border-slate-700 bg-slate-900 text-emerald-500 focus:ring-emerald-500"
+              />
+              <span>Crear cuenta para administrar mi local desde /panel</span>
+            </label>
+            {createOwnerAccount && (
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="email"
+                  required
+                  placeholder="Correo del local"
+                  value={ownerEmail}
+                  onChange={(e) => setOwnerEmail(e.target.value)}
+                  className="bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  placeholder="Contraseña (6+ chars)"
+                  value={ownerPassword}
+                  onChange={(e) => setOwnerPassword(e.target.value)}
+                  className="bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Submit Button */}
         <button

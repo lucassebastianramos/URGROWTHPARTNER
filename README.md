@@ -259,3 +259,31 @@ Esto genera en el directorio `qrs_para_laser/`:
 ### Caso 4: Chapa Suspendida (`UG-1005`)
 1. Abre `https://urgrowup.com/d/UG-1005`.
 2. El sistema muestra la pantalla institucional de suspensión: *"Servicio temporalmente no disponible"*.
+
+---
+
+## 👤 Usuarios y Portales de Gestión (`ADMIN` y `OWNER`)
+
+El sistema incorpora autenticación JWT y dos perfiles de gestión diferenciados:
+
+### 1. Dueño de Local / Comprador (`OWNER`) — `/panel`
+Pensado para quien adquiere el software y la placa QR para su local, casa o edificio:
+- **Registro e inicio de sesión** en `/login` o `/registro`, o creación de cuenta directamente al activar una chapa en `/activar`.
+- **Gestión de chapas y unidades** (`/api/owner/doorbells`):
+  - Vincular nuevas chapas (`UNCLAIMED`) mediante serial + PIN.
+  - Editar nombre del local, dirección y slug personalizado.
+  - Agregar, editar o eliminar unidades/sectores y asignar el `Telegram Chat ID` de cada responsable.
+- **Historial de llamadas** (`/api/owner/calls`): registro de los últimos timbres recibidos.
+
+### 2. Administrador SaaS (`ADMIN`) — `/admin`
+Pensado para la administración global de la plataforma y stock de chapas:
+- **Métricas globales** (`/api/admin/stats`): chapas activas, en stock, suspendidas, dueños registrados y llamadas totales.
+- **Inventario de hardware** (`/api/admin/doorbells`): listar, buscar, generar nuevos lotes `UNCLAIMED` con PIN aleatorio y suspender/reactivar chapas por falta de pago o daño.
+- **Gestión de usuarios** (`/api/admin/users`): alta manual de clientes (`OWNER`) o administradores (`ADMIN`).
+- **Auditoría global de llamadas** (`/api/admin/calls`).
+
+### Credenciales Demo del Seed (`npm run db:seed`)
+- **Administrador (`ADMIN`):** `admin@urgrowup.com` / `AdminUrGrowUp2026!`
+- **Dueño de Local (`OWNER`):** `local@urgrowup.com` / `LocalUrGrowUp2026!` (vinculado a `UG-1001` y `UG-1002`)
+
+> En producción puedes sobrescribir las credenciales iniciales con `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `SEED_OWNER_EMAIL` y `SEED_OWNER_PASSWORD`.

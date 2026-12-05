@@ -7,6 +7,9 @@ import { fileURLToPath } from 'url';
 import { ALLOWED_ORIGINS, ENV } from './config/env.js';
 import { doorbellRouter, doorbellSlugRouter } from './routes/doorbell.routes.js';
 import { callRouter } from './routes/call.routes.js';
+import { authRouter } from './routes/auth.routes.js';
+import { ownerRouter } from './routes/owner.routes.js';
+import { adminRouter } from './routes/admin.routes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -36,7 +39,7 @@ export function createApp(): Express {
         }
       },
       credentials: true,
-      methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
     })
   );
@@ -54,6 +57,9 @@ export function createApp(): Express {
   });
 
   // 5. REST API routes (mount specific routes before wildcard routers)
+  app.use('/api/auth', authRouter);
+  app.use('/api/owner', ownerRouter);
+  app.use('/api/admin', adminRouter);
   app.use('/api/calls', callRouter);
   app.use('/api/doorbells', doorbellSlugRouter);
   app.use('/api', doorbellRouter);

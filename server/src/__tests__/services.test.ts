@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateCallToken, verifyCallToken, generateResidentToken, verifyResidentToken } from '../services/token.service.js';
+import {
+  generateCallToken,
+  verifyCallToken,
+  generateResidentToken,
+  verifyResidentToken,
+  generateAuthToken,
+  verifyAuthToken,
+} from '../services/token.service.js';
+import { hashPassword, verifyPassword } from '../services/password.service.js';
 import { SlidingWindowRateLimiter } from '../services/rateLimiter.service.js';
 import { escapeHtml } from '../services/telegram.service.js';
 import { getIceServers } from '../config/env.js';
@@ -54,4 +62,31 @@ test('env.getIceServers: returns default Google STUN servers', () => {
   const servers = getIceServers();
   assert.ok(servers.length >= 2);
   assert.ok(JSON.stringify(servers).includes('stun:'));
+});
+
+test('password.service: hashes with random salt and verifies passwords securely', () => {
+  const h1 = hashPassword('SuperSecret123!');
+  const h2 = hashPassword('SuperSecret123!');
+  assert.notEqual(h1, h2);
+  assert.equal(verifyPassword('SuperSecret123!', h1), true);
+  assert.equal(verifyPassword('WrongPassword', h1), false);
+  assert.equal(verifyPassword('SuperSecret123!', 'malformed'), false);
+});
+
+test('token.service: auth tokens and call tokens are isolated by tokenType', () => {
+  const authToken = generateAuthToken({
+    id: '33333333-3333-4333-8333-333333333333',
+    email: 'owner@example.com',
+    role: 'OWNER',
+  });
+
+  const verifiedAuth = verifyAuthToken(authToken);
+  assert.ok(verifiedAuth);
+  assert.equal(verifiedAuth.role, 'OWNER');
+  assert.equal(verifiedAuth.email, 'owner@example.com');
+
+  // Auth token must NOT be accepted as a call token, and vice versa
+  assert.equal(verifyCallToken(authToken), null);
+  const callToken = generateResidentToken('11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222');
+  assert.equal(verifyAuthToken(callToken), null);
 });

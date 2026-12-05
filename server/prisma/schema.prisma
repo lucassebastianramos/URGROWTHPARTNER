@@ -13,6 +13,12 @@ enum DoorbellStatus {
   SUSPENDED // Por falta de pago del abono o reportada dañada
 }
 
+enum UserRole {
+  ADMIN    // Administrador SaaS: gestiona inventario de chapas, clientes y suspensiones
+  OWNER    // Comprador del software/chapa: administra su local, unidades y alertas
+  RESIDENT // Residente asociado a una unidad para recibir llamadas
+}
+
 enum CallStatus {
   RINGING
   CONNECTED
@@ -25,10 +31,15 @@ enum CallStatus {
 model User {
   id              String         @id @default(uuid())
   name            String
+  email           String?        @unique
+  passwordHash    String?        @map("password_hash")
+  role            UserRole       @default(OWNER)
   phone           String?
   telegramChatId  String?        @map("telegram_chat_id")
+  ownedDoorbells  Doorbell[]     @relation("DoorbellOwner")
   units           DoorbellUnit[] @relation("UnitResidents")
   createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at")
 
   @@map("users")
 }
@@ -45,9 +56,12 @@ model Doorbell {
   // Datos configurables por el cliente (mutables en cualquier momento)
   name            String?        // "Complejo Brown 1200" o "Casa de Familia"
   address         String?
+  ownerId         String?        @map("owner_id")
+  owner           User?          @relation("DoorbellOwner", fields: [ownerId], references: [id], onDelete: SetNull)
   units           DoorbellUnit[]
   
   createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at")
   activatedAt     DateTime?      @map("activated_at")
 
   @@map("doorbells")

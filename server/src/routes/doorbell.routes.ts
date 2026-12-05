@@ -2,9 +2,12 @@ import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { z } from 'zod';
 import { prisma } from '../db/prisma.js';
-import { DoorbellStatus } from '@prisma/client';
+import { DoorbellStatus, UserRole } from '@prisma/client';
 import { activateRateLimiter } from '../services/rateLimiter.service.js';
 import { getClientIp } from '../utils/network.js';
+import { optionalAuth } from '../middleware/auth.middleware.js';
+import { hashPassword } from '../services/password.service.js';
+import { generateAuthToken } from '../services/token.service.js';
 
 export const doorbellRouter = Router();
 export const doorbellSlugRouter = Router();
@@ -23,10 +26,12 @@ const activateDoorbellSchema = z.object({
   address: z.string().trim().max(200).optional(),
   residentName: z.string().trim().max(100).optional(),
   telegramChatId: z.string().trim().regex(/^-?\d+$/, 'El Telegram Chat ID debe ser numérico.').optional(),
+  ownerEmail: z.string().trim().email('Ingresa un correo válido para tu cuenta de local.').max(160).optional(),
+  ownerPassword: z.string().min(6, 'La contraseña debe tener al menos 6 caracteres.').max(128).optional(),
   units: z.array(unitInputSchema).max(100).optional(),
 });
 
-function timingSafeMatch(a: string, b: string): boolean {
+export function timingSafeMatch(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf8');
   const bufB = Buffer.from(b, 'utf8');
   if (bufA.length !== bufB.length) return false;
@@ -144,7 +149,15 @@ async function handleActivateDoorbell(req: Request, res: Response): Promise<void
       return;
     }
 
-    const { claimCode, name, address, residentName, telegramChatId, units } = parsed.data;
+    const { claimCode, name, address, residentName, telegramChatId, ownerEmail, ownerPassword, units } =
+      parsed.data;
+
+    if ((ownerEmail && !ownerPassword) || (!ownerEmail && ownerPassword)) {
+      res.status(400).json({
+        error: 'Para crear tu cuenta de administración del local debes ingresar tanto correo como contraseña.',
+      });
+      return;
+    }
 
     // Lookup doorbell
     const doorbell = await prisma.doorbell.findUnique({
@@ -174,6 +187,21 @@ async function handleActivateDoorbell(req: Request, res: Response): Promise<void
       return;
     }
 
+    // Check email availability if registering a new owner account during activation
+    let normalizedOwnerEmail: string | null = null;
+    if (!req.authUser && ownerEmail) {
+      normalizedOwnerEmail = ownerEmail.toLowerCase();
+      const existingAccount = await prisma.user.findUnique({
+        where: { email: normalizedOwnerEmail },
+      });
+      if (existingAccount) {
+        res.status(409).json({
+          error: 'Ya existe una cuenta con ese correo. Inicia sesión primero para vincular la chapa a tu cuenta.',
+        });
+        return;
+      }
+    }
+
     // Parse units (default to single unit "Recepción" or custom units array)
     const unitList: { label: string; floor?: string }[] = [];
     if (units && units.length > 0) {
@@ -191,20 +219,55 @@ async function handleActivateDoorbell(req: Request, res: Response): Promise<void
     }
 
     // Transaction to activate and configure
-    const updated = await prisma.$transaction(async (tx) => {
-      // 1. Create or find resident user
-      const user = await tx.user.create({
+    const result = await prisma.$transaction(async (tx) => {
+      let ownerAccount: {
+        id: string;
+        name: string;
+        email: string | null;
+        role: UserRole;
+        phone: string | null;
+        telegramChatId: string | null;
+      } | null = null;
+
+      if (req.authUser) {
+        ownerAccount = req.authUser;
+      } else if (normalizedOwnerEmail && ownerPassword) {
+        ownerAccount = await tx.user.create({
+          data: {
+            name: residentName ? residentName.trim() : name.trim(),
+            email: normalizedOwnerEmail,
+            passwordHash: hashPassword(ownerPassword),
+            role: UserRole.OWNER,
+            telegramChatId: telegramChatId ? telegramChatId.trim() : null,
+          },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            role: true,
+            phone: true,
+            telegramChatId: true,
+          },
+        });
+      }
+
+      // 1. Create resident contact for unit alerts
+      const residentUser = await tx.user.create({
         data: {
-          name: residentName ? String(residentName).trim() : 'Propietario',
-          telegramChatId: telegramChatId ? String(telegramChatId).trim() : null,
+          name: residentName ? residentName.trim() : req.authUser?.name || 'Propietario',
+          role: UserRole.RESIDENT,
+          telegramChatId: telegramChatId
+            ? telegramChatId.trim()
+            : req.authUser?.telegramChatId || null,
         },
       });
 
-      // 2. Activate Doorbell
+      // 2. Activate Doorbell and link owner if present
       const activatedDoorbell = await tx.doorbell.update({
         where: { id: doorbell.id },
         data: {
           status: DoorbellStatus.ACTIVE,
+          ownerId: ownerAccount?.id || null,
           name: name.trim(),
           address: address ? address.trim() : null,
           activatedAt: new Date(),
@@ -219,22 +282,35 @@ async function handleActivateDoorbell(req: Request, res: Response): Promise<void
             label: unitItem.label,
             floor: unitItem.floor,
             residents: {
-              connect: { id: user.id },
+              connect: { id: residentUser.id },
             },
           },
         });
       }
 
-      return activatedDoorbell;
+      return {
+        activatedDoorbell,
+        createdOwner: !req.authUser ? ownerAccount : null,
+      };
     });
+
+    const authToken =
+      result.createdOwner && result.createdOwner.email
+        ? generateAuthToken({
+            id: result.createdOwner.id,
+            email: result.createdOwner.email,
+            role: result.createdOwner.role,
+          })
+        : undefined;
 
     console.log(`🎉 [Hardware Activation] Chapa ${serialUpper} activada exitosamente para "${name}".`);
 
     res.json({
       success: true,
       message: '¡Timbre activado exitosamente!',
-      serialNumber: updated.serialNumber,
-      name: updated.name,
+      serialNumber: result.activatedDoorbell.serialNumber,
+      name: result.activatedDoorbell.name,
+      ...(authToken ? { authToken, user: result.createdOwner } : {}),
     });
   } catch (error) {
     console.error('❌ [API] Error activating doorbell hardware:', error);
@@ -293,11 +369,11 @@ async function handleGetBySlug(req: Request, res: Response): Promise<void> {
 
 // Explicit routes mounted under /api (no wildcard /:slug here to prevent route shadowing)
 doorbellRouter.get('/d/:serial', handleGetBySerial);
-doorbellRouter.post('/d/:serial/activate', handleActivateDoorbell);
+doorbellRouter.post('/d/:serial/activate', optionalAuth, handleActivateDoorbell);
 doorbellRouter.get('/v/:slug', handleGetBySlug);
 
 // Dedicated router mounted under /api/doorbells
 doorbellSlugRouter.get('/d/:serial', handleGetBySerial);
-doorbellSlugRouter.post('/d/:serial/activate', handleActivateDoorbell);
+doorbellSlugRouter.post('/d/:serial/activate', optionalAuth, handleActivateDoorbell);
 doorbellSlugRouter.get('/v/:slug', handleGetBySlug);
 doorbellSlugRouter.get('/:slug', handleGetBySlug);
