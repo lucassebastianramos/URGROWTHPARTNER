@@ -1,7 +1,7 @@
 import http from 'http';
 import { Server as SocketIOServer } from 'socket.io';
 import { createApp } from './app.js';
-import { ENV, ALLOWED_ORIGINS } from './config/env.js';
+import { ENV, isOriginAllowed } from './config/env.js';
 import { setupSignalingHandlers } from './socket/signaling.handler.js';
 import { callManager } from './services/callManager.service.js';
 import { prisma } from './db/prisma.js';
@@ -22,7 +22,7 @@ async function bootstrap() {
     {
       cors: {
         origin: (origin, callback) => {
-          if (!origin || ALLOWED_ORIGINS.includes(origin)) {
+          if (isOriginAllowed(origin)) {
             callback(null, true);
           } else {
             callback(new Error(`CORS blocked Socket.io connection from: ${origin}`));

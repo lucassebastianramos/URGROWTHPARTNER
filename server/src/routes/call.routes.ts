@@ -96,9 +96,21 @@ callRouter.post('/initiate', async (req: Request, res: Response): Promise<void> 
     // 6. Generate signed ephemeral tokens for both resident and visitor
     const residentToken = generateResidentToken(callSession.id, unit.id);
     const visitorToken = generateCallToken(callSession.id, unit.id, 'visitor');
-    const residentCallUrl = `${ENV.APP_URL}/call/${callSession.id}?token=${residentToken}`;
+    const residentPath = `/call/${callSession.id}?token=${residentToken}`;
+    const residentCallUrl = `${ENV.APP_URL}${residentPath}`;
 
-    // 7. Dispatch instant Telegram notification with videovisor link to unit residents
+    // 7. Notify connected owner dashboard in real time (if linked to an owner account)
+    if (unit.doorbell.ownerId) {
+      callManager.notifyOwnerIncomingCall(unit.doorbell.ownerId, {
+        callId: callSession.id,
+        doorbellName,
+        unitLabel: unit.label,
+        residentPath,
+        startedAt: startedAt.toISOString(),
+      });
+    }
+
+    // 8. Dispatch instant Telegram notification with videovisor link to unit residents
     sendTelegramCallAlert({
       chatIds: unit.residents.map((r) => r.telegramChatId),
       doorbellName,
@@ -112,11 +124,12 @@ callRouter.post('/initiate', async (req: Request, res: Response): Promise<void> 
       console.error('❌ [Telegram Dispatch Error]:', err);
     });
 
-    // 8. Respond to visitor
+    // 9. Respond to visitor
     res.status(201).json({
       success: true,
       callId: callSession.id,
       visitorToken,
+      ...(ENV.NODE_ENV !== 'production' ? { residentPath } : {}),
       doorbellName,
       unitLabel: unit.label,
       status: 'RINGING',

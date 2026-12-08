@@ -26,7 +26,10 @@ export function useAudioTone() {
       const ctx = getAudioContext();
 
       if (ctx.state === 'suspended') {
-        await ctx.resume();
+        await Promise.race([
+          ctx.resume(),
+          new Promise((resolve) => setTimeout(resolve, 150)),
+        ]);
       }
 
       // Play a short silent buffer to unlock the audio pipeline on iOS Safari
@@ -36,12 +39,22 @@ export function useAudioTone() {
       source.connect(ctx.destination);
       source.start(0);
 
-      // Prime an HTMLAudioElement if passed
+      // Prime an HTMLAudioElement non-blockingly (empty <audio> play() can hang in mobile browsers)
       if (audioElementToPrime) {
         audioElementToPrime.muted = true;
-        await audioElementToPrime.play().catch(() => {});
-        audioElementToPrime.muted = false;
-        audioElementToPrime.pause();
+        const playPromise = audioElementToPrime.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+          playPromise
+            .then(() => {
+              audioElementToPrime.pause();
+              audioElementToPrime.muted = false;
+            })
+            .catch(() => {
+              audioElementToPrime.muted = false;
+            });
+        } else {
+          audioElementToPrime.muted = false;
+        }
       }
 
       isUnlockedRef.current = true;

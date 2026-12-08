@@ -4,7 +4,7 @@ import helmet from 'helmet';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { ALLOWED_ORIGINS, ENV } from './config/env.js';
+import { isOriginAllowed, ENV } from './config/env.js';
 import { doorbellRouter, doorbellSlugRouter } from './routes/doorbell.routes.js';
 import { callRouter } from './routes/call.routes.js';
 import { authRouter } from './routes/auth.routes.js';
@@ -31,8 +31,7 @@ export function createApp(): Express {
   app.use(
     cors({
       origin: (origin, callback) => {
-        // Allow requests with no origin (e.g. mobile apps or curl) or in allowed list
-        if (!origin || ALLOWED_ORIGINS.includes(origin)) {
+        if (isOriginAllowed(origin)) {
           callback(null, true);
         } else {
           callback(new Error(`CORS policy blocked access from origin: ${origin}`));

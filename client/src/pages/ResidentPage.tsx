@@ -11,12 +11,15 @@ import {
   VideoOff,
   RefreshCw,
   Eye,
+  SwitchCamera,
+  ArrowLeft,
 } from 'lucide-react';
 import { StatusBadge, StatusType } from '../components/StatusBadge.js';
 import { AudioWaveIndicator } from '../components/AudioWaveIndicator.js';
 import { useAudioTone } from '../hooks/useAudioTone.js';
 import { useWebRTC } from '../hooks/useWebRTC.js';
 import { CONFIG } from '../config.js';
+import { navigateTo } from '../context/AuthContext.js';
 
 interface ResidentPageProps {
   callId: string;
@@ -85,18 +88,23 @@ export const ResidentPage: React.FC<ResidentPageProps> = ({ callId }) => {
     stopRingingTone();
   }, [stopRingingTone]);
 
-  // Hook for WebRTC and Socket.io with unidirectional video receiving
+  // Hook for WebRTC and Socket.io with classic bidirectional video & controls
   const {
     remoteAudioRef,
     remoteVideoRef,
+    localVideoRef,
     hasRemoteVideo,
+    hasLocalVideo,
     isMuted,
+    isCameraOff,
     peerMuted,
     localAudioLevel,
     remoteAudioLevel,
     connectSignaling,
     acceptIncomingCall,
     toggleMute,
+    toggleCamera,
+    switchCamera,
     hangup,
   } = useWebRTC({
     callId,
@@ -226,9 +234,17 @@ export const ResidentPage: React.FC<ResidentPageProps> = ({ callId }) => {
         </div>
         <h2 className="text-xl font-bold text-white mb-2">Enlace no disponible</h2>
         <p className="text-slate-400 text-sm mb-6 leading-relaxed">{errorMsg}</p>
-        <span className="text-[11px] text-slate-500">
+        <span className="text-[11px] text-slate-500 mb-5">
           Por motivos de seguridad y privacidad, los enlaces de atención rápida caducan a los pocos minutos.
         </span>
+        <button
+          type="button"
+          onClick={() => navigateTo('/')}
+          className="px-5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-200 text-xs font-bold hover:bg-slate-800 transition flex items-center gap-1.5"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Volver al inicio</span>
+        </button>
       </div>
     );
   }
@@ -330,7 +346,24 @@ export const ResidentPage: React.FC<ResidentPageProps> = ({ callId }) => {
               {/* Badge flotante en el videovisor */}
               <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 bg-black/70 backdrop-blur-md px-2.5 py-1 rounded-full text-[10px] text-emerald-400 font-semibold border border-white/10">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span>Videovisor en vivo</span>
+                <span>Videollamada en vivo</span>
+              </div>
+
+              {/* PiP Cámara local del residente */}
+              <div className="absolute bottom-2.5 right-2.5 w-24 h-20 rounded-xl overflow-hidden bg-slate-950 border border-slate-700 shadow-xl">
+                <video
+                  ref={localVideoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className={`w-full h-full object-cover ${isCameraOff || !hasLocalVideo ? 'opacity-20' : ''}`}
+                  style={{ transform: 'scaleX(-1)' }}
+                />
+                {(isCameraOff || !hasLocalVideo) && (
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <VideoOff className="w-4 h-4 text-slate-400" />
+                  </div>
+                )}
               </div>
             </div>
 
@@ -350,8 +383,8 @@ export const ResidentPage: React.FC<ResidentPageProps> = ({ callId }) => {
               />
             </div>
 
-            {/* Controles de Llamada */}
-            <div className="flex items-center justify-center gap-6 pt-2 w-full">
+            {/* Controles clásicos de videollamada */}
+            <div className="flex items-center justify-center gap-3 pt-2 w-full">
               <button
                 onClick={toggleMute}
                 aria-label="Silenciar Micrófono"
@@ -361,18 +394,43 @@ export const ResidentPage: React.FC<ResidentPageProps> = ({ callId }) => {
                     : 'bg-slate-900 border-slate-800 text-slate-200 hover:bg-slate-800'
                 }`}
               >
-                {isMuted ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />}
+                {isMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
                 <span className="text-[10px] mt-0.5 font-medium">
-                  {isMuted ? 'Mudo' : 'Mutear'}
+                  {isMuted ? 'Mudo' : 'Mic'}
                 </span>
               </button>
 
               <button
+                onClick={toggleCamera}
+                disabled={!hasLocalVideo}
+                aria-label="Activar o desactivar cámara"
+                className={`w-14 h-14 rounded-2xl flex flex-col items-center justify-center transition-all transform active:scale-90 border ${
+                  isCameraOff || !hasLocalVideo
+                    ? 'bg-rose-500/20 border-rose-500 text-rose-400'
+                    : 'bg-slate-900 border-slate-800 text-slate-200 hover:bg-slate-800'
+                } disabled:opacity-40`}
+              >
+                {isCameraOff || !hasLocalVideo ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
+                <span className="text-[10px] mt-0.5 font-medium">Cámara</span>
+              </button>
+
+              {hasLocalVideo && (
+                <button
+                  onClick={switchCamera}
+                  aria-label="Cambiar cámara"
+                  className="w-14 h-14 rounded-2xl bg-slate-900 border border-slate-800 text-slate-200 hover:bg-slate-800 flex flex-col items-center justify-center transition-all transform active:scale-90"
+                >
+                  <SwitchCamera className="w-5 h-5" />
+                  <span className="text-[10px] mt-0.5 font-medium">Girar</span>
+                </button>
+              )}
+
+              <button
                 onClick={handleRejectOrHangup}
                 aria-label="Colgar Llamada"
-                className="w-16 h-16 rounded-2xl bg-rose-600 hover:bg-rose-500 active:scale-90 text-white flex flex-col items-center justify-center transition-all shadow-xl shadow-rose-950/60 glow-rose"
+                className="w-14 h-14 rounded-2xl bg-rose-600 hover:bg-rose-500 active:scale-90 text-white flex flex-col items-center justify-center transition-all shadow-xl shadow-rose-950/60 glow-rose"
               >
-                <PhoneOff className="w-7 h-7" />
+                <PhoneOff className="w-6 h-6" />
                 <span className="text-[10px] mt-0.5 font-bold uppercase tracking-wider">
                   Colgar
                 </span>
@@ -395,9 +453,17 @@ export const ResidentPage: React.FC<ResidentPageProps> = ({ callId }) => {
                 ? `Duración total de conversación: ${formatTimer(callDuration)}`
                 : 'La sesión de intercomunicador ha concluido.'}
             </p>
-            <span className="text-[11px] text-slate-500">
-              Puedes cerrar esta pestaña en tu navegador con total seguridad.
+            <span className="text-[11px] text-slate-500 mb-4">
+              Puedes cerrar esta pestaña o volver al inicio.
             </span>
+            <button
+              type="button"
+              onClick={() => navigateTo('/')}
+              className="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition flex items-center gap-1.5"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Volver al inicio</span>
+            </button>
           </div>
         )}
       </main>

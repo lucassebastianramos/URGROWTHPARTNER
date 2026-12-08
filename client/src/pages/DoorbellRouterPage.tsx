@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { RefreshCw, AlertTriangle, ShieldAlert, KeyRound } from 'lucide-react';
+import { RefreshCw, AlertTriangle, ShieldAlert, ArrowLeft } from 'lucide-react';
 import { VisitorPage } from './VisitorPage.js';
 import { ActivatePage } from './ActivatePage.js';
 import { CONFIG } from '../config.js';
+import { navigateTo } from '../context/AuthContext.js';
 
 interface DoorbellRouterPageProps {
   serial: string;
@@ -61,12 +62,22 @@ export const DoorbellRouterPage: React.FC<DoorbellRouterPageProps> = ({ serial }
         <p className="text-slate-400 text-sm mb-6 font-mono">
           {errorMsg || `El identificador ${cleanSerial} no se encuentra en el inventario.`}
         </p>
-        <a
-          href="/activar"
-          className="px-6 py-2.5 rounded-xl bg-slate-800 text-slate-200 text-sm font-semibold hover:bg-slate-700 transition"
-        >
-          Ir al portal de activación
-        </a>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => navigateTo('/')}
+            className="px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 text-sm font-semibold hover:bg-slate-800 transition flex items-center gap-1.5"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Volver</span>
+          </button>
+          <a
+            href="/activar"
+            className="px-5 py-2.5 rounded-xl bg-slate-800 text-slate-200 text-sm font-semibold hover:bg-slate-700 transition"
+          >
+            Ir al portal de activación
+          </a>
+        </div>
       </div>
     );
   }
@@ -94,9 +105,17 @@ export const DoorbellRouterPage: React.FC<DoorbellRouterPageProps> = ({ serial }
         <p className="text-slate-400 text-sm mb-6 leading-relaxed">
           Este timbre inteligente se encuentra temporalmente fuera de servicio.
         </p>
-        <span className="text-[11px] text-slate-500 font-mono">
+        <span className="text-[11px] text-slate-500 font-mono mb-5">
           ID: {cleanSerial} &bull; UrGrowUp Hardware
         </span>
+        <button
+          type="button"
+          onClick={() => navigateTo('/')}
+          className="px-5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-200 text-xs font-bold hover:bg-slate-800 transition flex items-center gap-1.5"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Volver al inicio</span>
+        </button>
       </div>
     );
   }

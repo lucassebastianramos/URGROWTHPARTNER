@@ -1,4 +1,8 @@
 export interface ClientToServerEvents {
+  join_owner_room: (data: {
+    token: string;
+  }) => void;
+
   join_room: (data: {
     callId: string;
     role: 'visitor' | 'resident';
@@ -82,6 +86,14 @@ export interface ServerToClientEvents {
   error_message: (data: {
     code: string;
     message: string;
+  }) => void;
+
+  incoming_call: (data: {
+    callId: string;
+    doorbellName: string;
+    unitLabel: string;
+    residentPath: string;
+    startedAt: string;
   }) => void;
 }
 

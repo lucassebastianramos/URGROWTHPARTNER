@@ -6,7 +6,7 @@ import {
   SocketData,
 } from './signaling.types.js';
 import { callManager } from '../services/callManager.service.js';
-import { verifyCallToken } from '../services/token.service.js';
+import { verifyCallToken, verifyAuthToken } from '../services/token.service.js';
 
 type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>;
 
@@ -35,6 +35,14 @@ export function setupSignalingHandlers(
 
   io.on('connection', (socket: TypedSocket) => {
     console.log(`🔌 [Socket.io] Client connected: ${socket.id}`);
+
+    // Authenticated owner joins their dashboard room to receive live incoming call alerts
+    socket.on('join_owner_room', async ({ token }) => {
+      if (!token) return;
+      const verified = verifyAuthToken(token);
+      if (!verified) return;
+      await socket.join(`owner:${verified.userId}`);
+    });
 
     // Join room event (requires signed ephemeral JWT matching callId and role)
     socket.on('join_room', async ({ callId, role, token }) => {

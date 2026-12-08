@@ -6,6 +6,7 @@ import {
   UserPlus,
   AlertTriangle,
   KeyRound,
+  ArrowLeft,
 } from 'lucide-react';
 import { useAuth, navigateTo } from '../context/AuthContext.js';
 
@@ -65,6 +66,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode = 'login' }) =
 
   return (
     <div className="flex-1 flex flex-col justify-between max-w-md w-full mx-auto px-5 pt-4 pb-safe">
+      <div className="mt-1">
+        <button
+          type="button"
+          onClick={() => navigateTo('/')}
+          className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-800 transition"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Volver</span>
+        </button>
+      </div>
       <main className="my-auto py-4">
         <header className="flex flex-col items-center text-center mb-6">
           <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center text-slate-950 shadow-lg shadow-emerald-950/60 mb-3">

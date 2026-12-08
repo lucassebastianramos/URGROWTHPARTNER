@@ -25,6 +25,23 @@ class CallManager {
   }
 
   /**
+   * Notifies an authenticated owner's browser panel about an incoming call in real time
+   */
+  public notifyOwnerIncomingCall(
+    ownerId: string,
+    payload: {
+      callId: string;
+      doorbellName: string;
+      unitLabel: string;
+      residentPath: string;
+      startedAt: string;
+    }
+  ) {
+    if (!this.io) return;
+    this.io.to(`owner:${ownerId}`).emit('incoming_call', payload);
+  }
+
+  /**
    * Reconciles orphaned RINGING or CONNECTED sessions left in DB after a server restart
    */
   public async reconcileStaleCalls(): Promise<void> {

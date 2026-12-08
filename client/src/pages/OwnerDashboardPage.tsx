@@ -14,8 +14,13 @@ import {
   CheckCircle2,
   KeyRound,
   Shield,
+  ArrowLeft,
+  PhoneCall,
 } from 'lucide-react';
+import { io } from 'socket.io-client';
 import { useAuth, apiRequest, navigateTo } from '../context/AuthContext.js';
+import { CONFIG } from '../config.js';
+import { useAudioTone } from '../hooks/useAudioTone.js';
 
 interface ResidentInfo {
   id: string;
@@ -55,8 +60,15 @@ interface CallHistoryItem {
 }
 
 export const OwnerDashboardPage: React.FC = () => {
-  const { user, isLoading: authLoading, logout, refreshUser } = useAuth();
+  const { user, token, isLoading: authLoading, logout, refreshUser } = useAuth();
+  const { playDoorbellChime } = useAudioTone();
   const [activeTab, setActiveTab] = useState<'plates' | 'calls' | 'profile'>('plates');
+  const [incomingCall, setIncomingCall] = useState<{
+    callId: string;
+    doorbellName: string;
+    unitLabel: string;
+    residentPath: string;
+  } | null>(null);
 
   const [doorbells, setDoorbells] = useState<OwnerDoorbell[]>([]);
   const [calls, setCalls] = useState<CallHistoryItem[]>([]);
@@ -131,6 +143,24 @@ export const OwnerDashboardPage: React.FC = () => {
       loadData();
     }
   }, [authLoading, user, loadData]);
+
+  // Listen for live incoming doorbell calls in real time while on /panel
+  useEffect(() => {
+    if (!token || !user) return;
+    const socket = io(CONFIG.SOCKET_URL, {
+      transports: ['websocket', 'polling'],
+    });
+    socket.on('connect', () => {
+      socket.emit('join_owner_room', { token });
+    });
+    socket.on('incoming_call', (payload) => {
+      setIncomingCall(payload);
+      playDoorbellChime();
+    });
+    return () => {
+      socket.disconnect();
+    };
+  }, [token, user, playDoorbellChime]);
 
   const notify = (type: 'ok' | 'err', msg: string) => {
     setFeedback({ type, msg });
@@ -271,7 +301,49 @@ export const OwnerDashboardPage: React.FC = () => {
             </p>
           </div>
         </div>
+        <button
+          type="button"
+          onClick={() => navigateTo('/')}
+          className="inline-flex items-center gap-1.5 text-xs text-slate-300 hover:text-white px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 transition"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Volver</span>
+        </button>
       </header>
+
+      {incomingCall && (
+        <div className="p-4 rounded-2xl bg-emerald-500/15 border border-emerald-400/50 flex flex-wrap items-center justify-between gap-3 shadow-lg shadow-emerald-950/50 animate-pulse">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-emerald-500 text-slate-950 flex items-center justify-center">
+              <PhoneCall className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-300">
+                🔔 ¡Están tocando el timbre!
+              </p>
+              <p className="text-sm font-bold text-white">
+                {incomingCall.doorbellName} &bull; {incomingCall.unitLabel}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigateTo(incomingCall.residentPath)}
+              className="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold hover:bg-emerald-400 transition"
+            >
+              Atender Videollamada
+            </button>
+            <button
+              type="button"
+              onClick={() => setIncomingCall(null)}
+              className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 text-xs font-semibold hover:bg-slate-800 transition"
+            >
+              Descartar
+            </button>
+          </div>
+        </div>
+      )}
 
       {feedback && (
         <div

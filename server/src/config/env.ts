@@ -78,7 +78,18 @@ export const ALLOWED_ORIGINS = [
   ENV.APP_URL,
   'https://urgrowup.com',
   'http://localhost:3000',
+  'https://localhost:5173',
   'http://localhost:5173',
   'http://127.0.0.1:3000',
+  'https://127.0.0.1:5173',
   'http://127.0.0.1:5173',
 ];
+
+const DEV_LAN_ORIGIN_REGEX = /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/;
+
+export function isOriginAllowed(origin?: string): boolean {
+  if (!origin) return true;
+  if (ALLOWED_ORIGINS.includes(origin)) return true;
+  if (ENV.NODE_ENV !== 'production' && DEV_LAN_ORIGIN_REGEX.test(origin)) return true;
+  return false;
+}

@@ -12,6 +12,7 @@ import {
   Home,
   QrCode,
   Store,
+  ArrowLeft,
 } from 'lucide-react';
 import { CONFIG } from '../config.js';
 import { useAuth, navigateTo } from '../context/AuthContext.js';
@@ -162,7 +163,17 @@ export const ActivatePage: React.FC<ActivatePageProps> = ({ initialSerial, onAct
 
   return (
     <div className="flex-1 flex flex-col justify-between max-w-md w-full mx-auto px-5 pt-safe pb-safe select-none">
-      <header className="flex flex-col items-center text-center mt-3 mb-6">
+      <div className="mt-2">
+        <button
+          type="button"
+          onClick={() => navigateTo('/')}
+          className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-800 transition"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Volver</span>
+        </button>
+      </div>
+      <header className="flex flex-col items-center text-center mt-2 mb-6">
         <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center text-slate-950 shadow-lg shadow-emerald-950/60 mb-2 glow-emerald">
           <KeyRound className="w-6 h-6 stroke-[2.5]" />
         </div>

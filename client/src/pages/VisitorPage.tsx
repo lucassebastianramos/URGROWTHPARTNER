@@ -12,6 +12,7 @@ import {
   ArrowLeft,
   RefreshCw,
   AlertTriangle,
+  SwitchCamera,
 } from 'lucide-react';
 import { DoorbellButton } from '../components/DoorbellButton.js';
 import { StatusBadge, StatusType } from '../components/StatusBadge.js';
@@ -19,6 +20,7 @@ import { AudioWaveIndicator } from '../components/AudioWaveIndicator.js';
 import { useAudioTone } from '../hooks/useAudioTone.js';
 import { useWebRTC } from '../hooks/useWebRTC.js';
 import { CONFIG } from '../config.js';
+import { navigateTo } from '../context/AuthContext.js';
 
 interface Unit {
   id: string;
@@ -49,6 +51,7 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
   const [callState, setCallState] = useState<StatusType>('idle');
   const [callId, setCallId] = useState<string | null>(null);
   const [visitorToken, setVisitorToken] = useState<string | null>(null);
+  const [devResidentPath, setDevResidentPath] = useState<string | null>(null);
   const [iceServers, setIceServers] = useState<RTCIceServer[] | undefined>(undefined);
   const [secondsRemaining, setSecondsRemaining] = useState<number>(45);
   const [callDuration, setCallDuration] = useState<number>(0);
@@ -120,15 +123,20 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
   // Hook for WebRTC and Socket.io
   const {
     remoteAudioRef,
+    remoteVideoRef,
     localVideoRef,
+    hasRemoteVideo,
     hasLocalVideo,
     isMuted,
+    isCameraOff,
     peerMuted,
     localAudioLevel,
     remoteAudioLevel,
     prepareMedia,
     connectSignaling,
     toggleMute,
+    toggleCamera,
+    switchCamera,
     hangup,
   } = useWebRTC({
     callId: callId || '',
@@ -190,23 +198,22 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
 
   // Handle Ringing the selected unit
   const handleStartCall = async () => {
-    if (!selectedUnit || callState === 'ringing' || callState === 'connected') return;
+    if (!selectedUnit || callState === 'connecting' || callState === 'ringing' || callState === 'connected') return;
 
     setErrorMsg(null);
+    setCallState('connecting');
 
-    // 1. Desbloqueo síncrono del AudioContext para iOS Safari
+    // 1. Desbloqueo de AudioContext para iOS Safari (no bloqueante)
     await unlockAudio(remoteAudioRef.current);
 
     // 2. Feedback acústico campanada
     playDoorbellChime();
 
-    // 3. Solicitar permisos de cámara/micrófono dentro del gesto táctil
+    // 3. Solicitar permisos de cámara/micrófono dentro del gesto táctil (con fallback si la PC no tiene)
     try {
       await prepareMedia();
     } catch {
-      playBusyTone();
-      setCallState('error');
-      return;
+      setErrorMsg('No se detectó micrófono/cámara: se iniciará la llamada en modo recepción.');
     }
 
     try {
@@ -247,6 +254,7 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
       if (Array.isArray(data.iceServers)) {
         setIceServers(data.iceServers);
       }
+      setDevResidentPath(data.residentPath || null);
       setVisitorToken(data.visitorToken || null);
       setCallId(data.callId);
       setCallState('ringing');
@@ -317,12 +325,22 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
         </div>
         <h2 className="text-xl font-bold text-white mb-2">Timbre no disponible</h2>
         <p className="text-slate-400 text-sm mb-6">{errorMsg}</p>
-        <button
-          onClick={() => window.location.reload()}
-          className="px-6 py-2.5 rounded-xl bg-slate-800 text-slate-200 text-sm font-semibold hover:bg-slate-700 transition"
-        >
-          Volver a intentar
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => navigateTo('/')}
+            className="px-5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 text-sm font-semibold hover:bg-slate-800 transition flex items-center gap-1.5"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Volver</span>
+          </button>
+          <button
+            onClick={() => window.location.reload()}
+            className="px-6 py-2.5 rounded-xl bg-slate-800 text-slate-200 text-sm font-semibold hover:bg-slate-700 transition"
+          >
+            Volver a intentar
+          </button>
+        </div>
       </div>
     );
   }
@@ -333,7 +351,17 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
       <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
 
       {/* Cabecera */}
-      <header className="flex flex-col items-center text-center mt-3">
+      <header className="flex flex-col items-center text-center mt-3 relative w-full">
+        {callState === 'idle' && (
+          <button
+            type="button"
+            onClick={() => navigateTo('/')}
+            className="self-start mb-2 inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white px-2.5 py-1.5 rounded-xl bg-slate-900/90 border border-slate-800 transition"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Volver</span>
+          </button>
+        )}
         <div className="flex items-center gap-2 mb-1.5 text-emerald-400">
           <Building2 className="w-4 h-4" />
           <span className="text-[11px] font-bold uppercase tracking-widest text-slate-400">
@@ -413,6 +441,17 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
             </button>
           )}
 
+          {/* Estado: CONNECTING */}
+          {callState === 'connecting' && (
+            <div className="flex flex-col items-center text-center py-8">
+              <RefreshCw className="w-12 h-12 text-emerald-400 animate-spin mb-4" />
+              <p className="text-sm font-bold text-white">Iniciando videollamada...</p>
+              <p className="text-xs text-slate-400 mt-1 max-w-xs">
+                Acepta el permiso de cámara y micrófono si tu navegador lo solicita.
+              </p>
+            </div>
+          )}
+
           {/* Estado: IDLE o REINTENTO */}
           {(callState === 'idle' ||
             callState === 'busy' ||
@@ -460,42 +499,65 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
                 <PhoneOff className="w-4 h-4 text-rose-400" />
                 <span>Cancelar llamada</span>
               </button>
+
+              {import.meta.env.DEV && devResidentPath && (
+                <a
+                  href={devResidentPath}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-4 px-4 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold hover:bg-emerald-500/25 transition"
+                >
+                  📹 Atender como Residente (Prueba local)
+                </a>
+              )}
             </div>
           )}
 
-          {/* Estado: CONNECTED (Intercomunicador con videovisor activo) */}
+          {/* Estado: CONNECTED (Videollamada bidireccional clásica) */}
           {callState === 'connected' && (
-            <div className="flex flex-col items-center w-full space-y-4">
-              <div className="text-center mb-1">
+            <div className="flex flex-col items-center w-full space-y-3">
+              <div className="text-center mb-0.5">
                 <span className="text-xs font-semibold text-emerald-400 uppercase tracking-widest">
-                  En comunicación con {selectedUnit.label}
+                  En videollamada con {selectedUnit.label}
                 </span>
-                <p className="text-3xl font-mono font-bold text-white tracking-wider">
+                <p className="text-2xl font-mono font-bold text-white tracking-wider">
                   {formatTimer(callDuration)}
                 </p>
               </div>
 
-              {/* Cámara local del visitante (Videovisor activado) */}
-              <div className="relative w-40 h-28 rounded-2xl overflow-hidden bg-slate-900 border border-slate-800 shadow-lg">
+              {/* Video remoto del residente + PiP cámara local del visitante */}
+              <div className="relative w-full aspect-[4/3] max-w-xs rounded-2xl overflow-hidden bg-slate-900 border border-slate-800 shadow-2xl flex items-center justify-center">
                 <video
-                  ref={localVideoRef}
+                  ref={remoteVideoRef}
                   autoPlay
                   playsInline
-                  muted
-                  className="w-full h-full object-cover mirror"
-                  style={{ transform: 'scaleX(-1)' }}
+                  className="w-full h-full object-cover"
                 />
-                <div className="absolute bottom-1.5 left-2 flex items-center gap-1 bg-black/60 px-2 py-0.5 rounded-full text-[10px] text-emerald-400">
-                  {hasLocalVideo ? (
-                    <>
-                      <Video className="w-3 h-3" />
-                      <span>Cámara en vivo</span>
-                    </>
-                  ) : (
-                    <>
-                      <VideoOff className="w-3 h-3 text-slate-400" />
-                      <span className="text-slate-400">Solo audio</span>
-                    </>
+
+                {!hasRemoteVideo && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center p-4 bg-slate-900/90 text-slate-400 text-center">
+                    <VideoOff className="w-9 h-9 mb-2 opacity-60" />
+                    <p className="text-xs font-medium">{selectedUnit.label}</p>
+                    <p className="text-[10px] text-slate-500 mt-1">
+                      Audio conectado (sin video del residente)
+                    </p>
+                  </div>
+                )}
+
+                {/* PiP Cámara local del visitante */}
+                <div className="absolute bottom-2.5 right-2.5 w-24 h-20 rounded-xl overflow-hidden bg-slate-950 border border-slate-700 shadow-xl">
+                  <video
+                    ref={localVideoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className={`w-full h-full object-cover ${isCameraOff || !hasLocalVideo ? 'opacity-20' : ''}`}
+                    style={{ transform: 'scaleX(-1)' }}
+                  />
+                  {(isCameraOff || !hasLocalVideo) && (
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <VideoOff className="w-4 h-4 text-slate-400" />
+                    </div>
                   )}
                 </div>
               </div>
@@ -516,8 +578,8 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
                 />
               </div>
 
-              {/* Controles de llamada */}
-              <div className="flex items-center justify-center gap-6 pt-2 w-full">
+              {/* Controles clásicos de videollamada */}
+              <div className="flex items-center justify-center gap-3 pt-2 w-full">
                 <button
                   onClick={toggleMute}
                   aria-label="Silenciar Micrófono"
@@ -527,18 +589,43 @@ export const VisitorPage: React.FC<VisitorPageProps> = ({ slug }) => {
                       : 'bg-slate-900 border-slate-800 text-slate-200 hover:bg-slate-800'
                   }`}
                 >
-                  {isMuted ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />}
+                  {isMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
                   <span className="text-[10px] mt-0.5 font-medium">
-                    {isMuted ? 'Mudo' : 'Mutear'}
+                    {isMuted ? 'Mudo' : 'Mic'}
                   </span>
                 </button>
 
                 <button
+                  onClick={toggleCamera}
+                  disabled={!hasLocalVideo}
+                  aria-label="Activar o desactivar cámara"
+                  className={`w-14 h-14 rounded-2xl flex flex-col items-center justify-center transition-all transform active:scale-90 border ${
+                    isCameraOff || !hasLocalVideo
+                      ? 'bg-rose-500/20 border-rose-500 text-rose-400'
+                      : 'bg-slate-900 border-slate-800 text-slate-200 hover:bg-slate-800'
+                  } disabled:opacity-40`}
+                >
+                  {isCameraOff || !hasLocalVideo ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
+                  <span className="text-[10px] mt-0.5 font-medium">Cámara</span>
+                </button>
+
+                {hasLocalVideo && (
+                  <button
+                    onClick={switchCamera}
+                    aria-label="Cambiar cámara"
+                    className="w-14 h-14 rounded-2xl bg-slate-900 border border-slate-800 text-slate-200 hover:bg-slate-800 flex flex-col items-center justify-center transition-all transform active:scale-90"
+                  >
+                    <SwitchCamera className="w-5 h-5" />
+                    <span className="text-[10px] mt-0.5 font-medium">Girar</span>
+                  </button>
+                )}
+
+                <button
                   onClick={handleCancelCall}
                   aria-label="Colgar Llamada"
-                  className="w-16 h-16 rounded-2xl bg-rose-600 hover:bg-rose-500 active:scale-90 text-white flex flex-col items-center justify-center transition-all shadow-xl shadow-rose-950/60 glow-rose"
+                  className="w-14 h-14 rounded-2xl bg-rose-600 hover:bg-rose-500 active:scale-90 text-white flex flex-col items-center justify-center transition-all shadow-xl shadow-rose-950/60 glow-rose"
                 >
-                  <PhoneOff className="w-7 h-7" />
+                  <PhoneOff className="w-6 h-6" />
                   <span className="text-[10px] mt-0.5 font-bold uppercase tracking-wider">
                     Colgar
                   </span>

@@ -12,6 +12,7 @@ import {
   ExternalLink,
   History,
   Store,
+  ArrowLeft,
 } from 'lucide-react';
 import { useAuth, apiRequest, navigateTo } from '../context/AuthContext.js';
 
@@ -214,6 +215,14 @@ export const AdminDashboardPage: React.FC = () => {
             </p>
           </div>
         </div>
+        <button
+          type="button"
+          onClick={() => navigateTo('/')}
+          className="inline-flex items-center gap-1.5 text-xs text-slate-300 hover:text-white px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 transition"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Volver</span>
+        </button>
       </header>
 
       {feedback && (

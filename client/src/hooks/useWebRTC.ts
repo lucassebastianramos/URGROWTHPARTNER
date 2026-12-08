@@ -18,11 +18,14 @@ export function useWebRTC(options: UseWebRTCOptions) {
 
   const [connectionState, setConnectionState] = useState<RTCPeerConnectionState>('new');
   const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [isCameraOff, setIsCameraOff] = useState<boolean>(false);
   const [peerMuted, setPeerMuted] = useState<boolean>(false);
   const [hasRemoteVideo, setHasRemoteVideo] = useState<boolean>(false);
   const [hasLocalVideo, setHasLocalVideo] = useState<boolean>(false);
   const [localAudioLevel, setLocalAudioLevel] = useState<number>(0);
   const [remoteAudioLevel, setRemoteAudioLevel] = useState<number>(0);
+
+  const facingModeRef = useRef<'user' | 'environment'>('user');
 
   const socketRef = useRef<Socket | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
@@ -48,9 +51,8 @@ export function useWebRTC(options: UseWebRTCOptions) {
   const remoteAnimFrameRef = useRef<number | null>(null);
 
   /**
-   * Initializes local media stream.
-   * - Visitor: requests mic + front camera for Videovisor.
-   * - Resident: requests mic only.
+   * Initializes local media stream (mic + front camera) for classic bidirectional video call,
+   * falling back gracefully to audio-only if camera is unavailable or denied.
    */
   const getLocalMediaStream = useCallback(async (): Promise<MediaStream> => {
     if (localStreamRef.current) {
@@ -60,34 +62,28 @@ export function useWebRTC(options: UseWebRTCOptions) {
     try {
       let stream: MediaStream;
 
-      if (role === 'visitor') {
-        // Attempt to get audio + front-facing video (Videovisor)
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            audio: CONFIG.AUDIO_CONSTRAINTS.audio,
-            video: {
-              facingMode: 'user',
-              width: { ideal: 640 },
-              height: { ideal: 480 },
-            },
-          });
-          setHasLocalVideo(true);
-          console.log('📹 [WebRTC] Visitor camera and audio acquired successfully.');
-        } catch (videoErr) {
-          console.warn('⚠️ [WebRTC] Camera access failed or denied, falling back to audio only:', videoErr);
-          stream = await navigator.mediaDevices.getUserMedia(CONFIG.AUDIO_CONSTRAINTS);
-          setHasLocalVideo(false);
-        }
-      } else {
-        // Resident only sends audio (resident remains private)
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: CONFIG.AUDIO_CONSTRAINTS.audio,
+          video: {
+            facingMode: facingModeRef.current,
+            width: { ideal: 640 },
+            height: { ideal: 480 },
+          },
+        });
+        setHasLocalVideo(true);
+        setIsCameraOff(false);
+        console.log(`📹 [WebRTC] ${role} camera and audio acquired successfully.`);
+      } catch (videoErr) {
+        console.warn(`⚠️ [WebRTC] ${role} camera access failed or denied, falling back to audio only:`, videoErr);
         stream = await navigator.mediaDevices.getUserMedia(CONFIG.AUDIO_CONSTRAINTS);
         setHasLocalVideo(false);
+        setIsCameraOff(true);
       }
 
       localStreamRef.current = stream;
 
-      // Bind local video preview if visitor
-      if (localVideoRef.current && role === 'visitor') {
+      if (localVideoRef.current) {
         localVideoRef.current.srcObject = stream;
         localVideoRef.current.play().catch(console.warn);
       }
@@ -239,11 +235,15 @@ export function useWebRTC(options: UseWebRTCOptions) {
       }
     };
 
-    // Attach local media tracks (Audio and Video if visitor)
-    const localStream = await getLocalMediaStream();
-    localStream.getTracks().forEach((track) => {
-      pc.addTrack(track, localStream);
-    });
+    // Attach local media tracks (if available; allow receive-only fallback when testing without devices)
+    try {
+      const localStream = await getLocalMediaStream();
+      localStream.getTracks().forEach((track) => {
+        pc.addTrack(track, localStream);
+      });
+    } catch {
+      console.warn('⚠️ [WebRTC] Continuing in receive-only mode without local media tracks.');
+    }
 
     return pc;
   }, [role, getLocalMediaStream, setupAudioMeters]);
@@ -327,11 +327,13 @@ export function useWebRTC(options: UseWebRTCOptions) {
 
     setConnectionState('closed');
     setIsMuted(false);
+    setIsCameraOff(false);
     setPeerMuted(false);
     setHasRemoteVideo(false);
     setHasLocalVideo(false);
     setLocalAudioLevel(0);
     setRemoteAudioLevel(0);
+    facingModeRef.current = 'user';
   }, []);
 
   const hangupRef = useRef(hangup);
@@ -457,7 +459,7 @@ export function useWebRTC(options: UseWebRTCOptions) {
     if (socketRef.current) {
       console.log('📞 [WebRTC] Emitting call_accept...');
       socketRef.current.emit('call_accept', { callId: callIdRef.current });
-      await getLocalMediaStream();
+      await getLocalMediaStream().catch(() => {});
     }
   }, [getLocalMediaStream]);
 
@@ -482,6 +484,65 @@ export function useWebRTC(options: UseWebRTCOptions) {
     }
   }, []);
 
+  /**
+   * Toggles local camera on/off
+   */
+  const toggleCamera = useCallback(() => {
+    if (!localStreamRef.current) return;
+    const videoTrack = localStreamRef.current.getVideoTracks()[0];
+    if (videoTrack) {
+      videoTrack.enabled = !videoTrack.enabled;
+      setIsCameraOff(!videoTrack.enabled);
+    }
+  }, []);
+
+  /**
+   * Switches between front ('user') and rear ('environment') camera during a call
+   */
+  const switchCamera = useCallback(async () => {
+    if (!localStreamRef.current) return;
+    const currentVideoTrack = localStreamRef.current.getVideoTracks()[0];
+    if (!currentVideoTrack) return;
+
+    const nextFacingMode: 'user' | 'environment' =
+      facingModeRef.current === 'user' ? 'environment' : 'user';
+
+    try {
+      const newStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: nextFacingMode },
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+        },
+        audio: false,
+      });
+
+      const newVideoTrack = newStream.getVideoTracks()[0];
+      if (!newVideoTrack) return;
+
+      newVideoTrack.enabled = currentVideoTrack.enabled;
+      facingModeRef.current = nextFacingMode;
+
+      if (pcRef.current) {
+        const sender = pcRef.current.getSenders().find((s) => s.track?.kind === 'video');
+        if (sender) {
+          await sender.replaceTrack(newVideoTrack);
+        }
+      }
+
+      localStreamRef.current.removeTrack(currentVideoTrack);
+      currentVideoTrack.stop();
+      localStreamRef.current.addTrack(newVideoTrack);
+
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = localStreamRef.current;
+        localVideoRef.current.play().catch(() => {});
+      }
+    } catch (err) {
+      console.warn('⚠️ [WebRTC] Could not switch camera:', err);
+    }
+  }, []);
+
   useEffect(() => {
     return () => {
       hangupRef.current('unmount');
@@ -496,6 +557,7 @@ export function useWebRTC(options: UseWebRTCOptions) {
     hasLocalVideo,
     connectionState,
     isMuted,
+    isCameraOff,
     peerMuted,
     localAudioLevel,
     remoteAudioLevel,
@@ -503,6 +565,8 @@ export function useWebRTC(options: UseWebRTCOptions) {
     connectSignaling,
     acceptIncomingCall,
     toggleMute,
+    toggleCamera,
+    switchCamera,
     hangup,
   };
 }
