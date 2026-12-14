@@ -36,6 +36,8 @@ export function useWebRTC(options: UseWebRTCOptions) {
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const iceCandidatesQueueRef = useRef<RTCIceCandidateInit[]>([]);
   const iceRestartAttemptedRef = useRef<boolean>(false);
+  const isJoinedRef = useRef<boolean>(false);
+  const pendingAcceptRef = useRef<boolean>(false);
 
   // Refs for latest props to avoid stale closures and spurious unmount cleanups
   const callIdRef = useRef<string>(callId);
@@ -309,6 +311,8 @@ export function useWebRTC(options: UseWebRTCOptions) {
 
     iceCandidatesQueueRef.current = [];
     iceRestartAttemptedRef.current = false;
+    isJoinedRef.current = false;
+    pendingAcceptRef.current = false;
 
     if (localAnimFrameRef.current) {
       cancelAnimationFrame(localAnimFrameRef.current);
@@ -347,7 +351,7 @@ export function useWebRTC(options: UseWebRTCOptions) {
 
     console.log(`🔌 [Socket.io] Connecting to ${CONFIG.SOCKET_URL}...`);
     const socket = io(CONFIG.SOCKET_URL, {
-      transports: ['websocket', 'polling'],
+      transports: ['polling', 'websocket'],
       reconnectionAttempts: 5,
     });
     socketRef.current = socket;
@@ -363,6 +367,11 @@ export function useWebRTC(options: UseWebRTCOptions) {
 
     socket.on('joined_room', (data) => {
       console.log(`🚪 [Socket.io] Successfully joined room call:${callIdRef.current}`, data);
+      isJoinedRef.current = true;
+      if (pendingAcceptRef.current && role === 'resident') {
+        pendingAcceptRef.current = false;
+        socket.emit('call_accept', { callId: callIdRef.current });
+      }
     });
 
     socket.on('call_accepted', () => {
@@ -456,12 +465,18 @@ export function useWebRTC(options: UseWebRTCOptions) {
    * Accepts call (Invoked by resident clicking "Atender")
    */
   const acceptIncomingCall = useCallback(async () => {
-    if (socketRef.current) {
+    await getLocalMediaStream().catch(() => {});
+    if (socketRef.current && isJoinedRef.current) {
       console.log('📞 [WebRTC] Emitting call_accept...');
       socketRef.current.emit('call_accept', { callId: callIdRef.current });
-      await getLocalMediaStream().catch(() => {});
+    } else {
+      console.log('⏳ [WebRTC] Queueing call_accept until joined_room completes...');
+      pendingAcceptRef.current = true;
+      if (!socketRef.current && callIdRef.current) {
+        connectSignaling();
+      }
     }
-  }, [getLocalMediaStream]);
+  }, [getLocalMediaStream, connectSignaling]);
 
   /**
    * Toggles microphone mute state

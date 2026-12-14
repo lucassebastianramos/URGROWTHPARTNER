@@ -8,6 +8,8 @@ export interface ActiveCallState {
   unitLabel: string;
   doorbellSlug: string;
   doorbellName: string;
+  ownerId?: string | null;
+  residentPath?: string;
   visitorSocketId?: string;
   residentSocketId?: string;
   status: 'RINGING' | 'CONNECTED' | 'COMPLETED' | 'MISSED' | 'BUSY' | 'REJECTED';
@@ -25,10 +27,10 @@ class CallManager {
   }
 
   /**
-   * Notifies an authenticated owner's browser panel about an incoming call in real time
+   * Notifies an authenticated owner's browser (and admin monitor in dev) about an incoming call
    */
   public notifyOwnerIncomingCall(
-    ownerId: string,
+    ownerId: string | null | undefined,
     payload: {
       callId: string;
       doorbellName: string;
@@ -38,7 +40,25 @@ class CallManager {
     }
   ) {
     if (!this.io) return;
-    this.io.to(`owner:${ownerId}`).emit('incoming_call', payload);
+    if (ownerId) {
+      this.io.to(`owner:${ownerId}`).emit('incoming_call', payload);
+    }
+    if (ENV.NODE_ENV !== 'production') {
+      this.io.to('admin:dev_monitor').emit('incoming_call', payload);
+    }
+  }
+
+  /**
+   * Dismisses incoming call alert on connected owner/admin browsers once accepted, missed, or ended
+   */
+  public notifyOwnerCallEnded(ownerId: string | null | undefined, callId: string, reason: string) {
+    if (!this.io) return;
+    if (ownerId) {
+      this.io.to(`owner:${ownerId}`).emit('incoming_call_ended', { callId, reason });
+    }
+    if (ENV.NODE_ENV !== 'production') {
+      this.io.to('admin:dev_monitor').emit('incoming_call_ended', { callId, reason });
+    }
   }
 
   /**
@@ -88,6 +108,8 @@ class CallManager {
     unitLabel: string;
     doorbellSlug: string;
     doorbellName: string;
+    ownerId?: string | null;
+    residentPath?: string;
   }): ActiveCallState {
     const state: ActiveCallState = {
       callId: call.callId,
@@ -95,6 +117,8 @@ class CallManager {
       unitLabel: call.unitLabel,
       doorbellSlug: call.doorbellSlug,
       doorbellName: call.doorbellName,
+      ownerId: call.ownerId,
+      residentPath: call.residentPath,
       status: 'RINGING',
       startedAt: new Date(),
     };
@@ -106,6 +130,20 @@ class CallManager {
 
     this.activeCalls.set(call.callId, state);
     return state;
+  }
+
+  /**
+   * Returns active RINGING calls belonging to an owner (or all ringing calls for dev admin monitor)
+   */
+  public getRingingCallsForOwner(ownerId: string, includeAllForDevAdmin: boolean = false): ActiveCallState[] {
+    const matches: ActiveCallState[] = [];
+    for (const call of this.activeCalls.values()) {
+      if (call.status !== 'RINGING' || !call.residentPath) continue;
+      if (call.ownerId === ownerId || includeAllForDevAdmin) {
+        matches.push(call);
+      }
+    }
+    return matches;
   }
 
   /**
@@ -146,6 +184,7 @@ class CallManager {
 
     call.status = 'CONNECTED';
     call.connectedAt = new Date();
+    this.notifyOwnerCallEnded(call.ownerId, callId, 'accepted');
 
     try {
       await prisma.callSession.update({
@@ -187,6 +226,7 @@ class CallManager {
         message: 'El residente no se encuentra disponible en este momento.',
       });
     }
+    this.notifyOwnerCallEnded(call.ownerId, callId, 'missed');
 
     try {
       await prisma.callSession.update({
@@ -234,6 +274,7 @@ class CallManager {
         durationSeconds,
       });
     }
+    this.notifyOwnerCallEnded(call.ownerId, callId, reason);
 
     try {
       await prisma.callSession.update({

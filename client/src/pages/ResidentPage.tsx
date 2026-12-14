@@ -57,6 +57,18 @@ export const ResidentPage: React.FC<ResidentPageProps> = ({ callId }) => {
   } = useAudioTone();
 
   // Callbacks for WebRTC signaling
+  const handleCallAccepted = useCallback(() => {
+    console.log('🎉 Resident: Server confirmed call_accepted!');
+    stopRingingTone();
+    playConnectedChime();
+    setCallState('connected');
+    setCallDuration(0);
+    if (durationIntervalRef.current) clearInterval(durationIntervalRef.current);
+    durationIntervalRef.current = window.setInterval(() => {
+      setCallDuration((prev) => prev + 1);
+    }, 1000);
+  }, [stopRingingTone, playConnectedChime]);
+
   const handleCallEnded = useCallback(
     (reason: string, duration?: number) => {
       console.log('🛑 Resident: Call ended', reason);
@@ -111,6 +123,7 @@ export const ResidentPage: React.FC<ResidentPageProps> = ({ callId }) => {
     role: 'resident',
     token: token || undefined,
     iceServers: validationData?.iceServers,
+    onCallAccepted: handleCallAccepted,
     onCallEnded: handleCallEnded,
     onCallMissed: handleCallMissed,
     onError: handleWebRTCError,
@@ -190,15 +203,9 @@ export const ResidentPage: React.FC<ResidentPageProps> = ({ callId }) => {
     await unlockAudio(remoteAudioRef.current);
 
     stopRingingTone();
-    playConnectedChime();
+    setCallState('connecting');
 
     await acceptIncomingCall();
-    setCallState('connected');
-
-    setCallDuration(0);
-    durationIntervalRef.current = window.setInterval(() => {
-      setCallDuration((prev) => prev + 1);
-    }, 1000);
   };
 
   // Reject / Hang up call
@@ -309,6 +316,17 @@ export const ResidentPage: React.FC<ResidentPageProps> = ({ callId }) => {
                 <span>Atender</span>
               </button>
             </div>
+          </div>
+        )}
+
+        {/* ESTADO: CONNECTING (Sincronizando con visitante) */}
+        {callState === 'connecting' && (
+          <div className="flex flex-col items-center text-center py-8">
+            <RefreshCw className="w-12 h-12 text-emerald-400 animate-spin mb-4" />
+            <p className="text-sm font-bold text-white">Conectando videollamada...</p>
+            <p className="text-xs text-slate-400 mt-1 max-w-xs">
+              Sincronizando video y audio con la puerta.
+            </p>
           </div>
         )}
 

@@ -95,6 +95,11 @@ export interface ServerToClientEvents {
     residentPath: string;
     startedAt: string;
   }) => void;
+
+  incoming_call_ended: (data: {
+    callId: string;
+    reason: string;
+  }) => void;
 }
 
 export interface InterServerEvents {}

@@ -7,6 +7,7 @@ import {
 } from './signaling.types.js';
 import { callManager } from '../services/callManager.service.js';
 import { verifyCallToken, verifyAuthToken } from '../services/token.service.js';
+import { ENV } from '../config/env.js';
 
 type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>;
 
@@ -36,12 +37,31 @@ export function setupSignalingHandlers(
   io.on('connection', (socket: TypedSocket) => {
     console.log(`🔌 [Socket.io] Client connected: ${socket.id}`);
 
-    // Authenticated owner joins their dashboard room to receive live incoming call alerts
+    // Authenticated owner (or admin in dev) joins their notification room for live incoming call alerts
     socket.on('join_owner_room', async ({ token }) => {
       if (!token) return;
       const verified = verifyAuthToken(token);
       if (!verified) return;
       await socket.join(`owner:${verified.userId}`);
+      const isDevAdmin = verified.role === 'ADMIN' && ENV.NODE_ENV !== 'production';
+      if (isDevAdmin) {
+        await socket.join('admin:dev_monitor');
+      }
+      console.log(`🔔 [Socket.io] User ${verified.email} (${verified.role}) subscribed to incoming call alerts.`);
+
+      // Immediately deliver any call that is already RINGING when the owner opens or refreshes the page
+      const ringingCalls = callManager.getRingingCallsForOwner(verified.userId, isDevAdmin);
+      for (const active of ringingCalls) {
+        if (active.residentPath) {
+          socket.emit('incoming_call', {
+            callId: active.callId,
+            doorbellName: active.doorbellName,
+            unitLabel: active.unitLabel,
+            residentPath: active.residentPath,
+            startedAt: active.startedAt.toISOString(),
+          });
+        }
+      }
     });
 
     // Join room event (requires signed ephemeral JWT matching callId and role)

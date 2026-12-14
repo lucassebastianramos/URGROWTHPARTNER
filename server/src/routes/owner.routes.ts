@@ -4,6 +4,7 @@ import { DoorbellStatus, UserRole } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
 import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
 import { activateRateLimiter } from '../services/rateLimiter.service.js';
+import { callManager } from '../services/callManager.service.js';
 import { getClientIp } from '../utils/network.js';
 import { timingSafeMatch } from './doorbell.routes.js';
 
@@ -469,7 +470,15 @@ ownerRouter.get('/calls', async (req: Request, res: Response): Promise<void> => 
       take: 50,
     });
 
-    res.json({ success: true, calls });
+    const enriched = calls.map((c) => {
+      const active = c.status === 'RINGING' ? callManager.getCall(c.id) : undefined;
+      return {
+        ...c,
+        residentPath: active?.status === 'RINGING' ? active.residentPath || null : null,
+      };
+    });
+
+    res.json({ success: true, calls: enriched });
   } catch (error) {
     console.error('❌ [Owner] Error fetching call history:', error);
     res.status(500).json({ error: 'Error al obtener historial de llamadas.' });

@@ -15,12 +15,9 @@ import {
   KeyRound,
   Shield,
   ArrowLeft,
-  PhoneCall,
 } from 'lucide-react';
-import { io } from 'socket.io-client';
 import { useAuth, apiRequest, navigateTo } from '../context/AuthContext.js';
-import { CONFIG } from '../config.js';
-import { useAudioTone } from '../hooks/useAudioTone.js';
+import { QrPlateCard } from '../components/QrPlateCard.js';
 
 interface ResidentInfo {
   id: string;
@@ -53,6 +50,7 @@ interface CallHistoryItem {
   startedAt: string;
   connectedAt: string | null;
   endedAt: string | null;
+  residentPath?: string | null;
   unit: {
     label: string;
     doorbell: { serialNumber: string; name: string | null };
@@ -60,15 +58,8 @@ interface CallHistoryItem {
 }
 
 export const OwnerDashboardPage: React.FC = () => {
-  const { user, token, isLoading: authLoading, logout, refreshUser } = useAuth();
-  const { playDoorbellChime } = useAudioTone();
+  const { user, isLoading: authLoading, refreshUser } = useAuth();
   const [activeTab, setActiveTab] = useState<'plates' | 'calls' | 'profile'>('plates');
-  const [incomingCall, setIncomingCall] = useState<{
-    callId: string;
-    doorbellName: string;
-    unitLabel: string;
-    residentPath: string;
-  } | null>(null);
 
   const [doorbells, setDoorbells] = useState<OwnerDoorbell[]>([]);
   const [calls, setCalls] = useState<CallHistoryItem[]>([]);
@@ -77,6 +68,7 @@ export const OwnerDashboardPage: React.FC = () => {
 
   // Claim new plate state
   const [showClaimForm, setShowClaimForm] = useState(false);
+  const [expandedQrId, setExpandedQrId] = useState<string | null>(null);
   const [claimSerial, setClaimSerial] = useState('');
   const [claimPin, setClaimPin] = useState('');
   const [claimName, setClaimName] = useState('');
@@ -144,24 +136,6 @@ export const OwnerDashboardPage: React.FC = () => {
     }
   }, [authLoading, user, loadData]);
 
-  // Listen for live incoming doorbell calls in real time while on /panel
-  useEffect(() => {
-    if (!token || !user) return;
-    const socket = io(CONFIG.SOCKET_URL, {
-      transports: ['websocket', 'polling'],
-    });
-    socket.on('connect', () => {
-      socket.emit('join_owner_room', { token });
-    });
-    socket.on('incoming_call', (payload) => {
-      setIncomingCall(payload);
-      playDoorbellChime();
-    });
-    return () => {
-      socket.disconnect();
-    };
-  }, [token, user, playDoorbellChime]);
-
   const notify = (type: 'ok' | 'err', msg: string) => {
     setFeedback({ type, msg });
     setTimeout(() => setFeedback(null), 4500);
@@ -170,7 +144,7 @@ export const OwnerDashboardPage: React.FC = () => {
   const handleClaimPlate = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await apiRequest('/owner/doorbells/claim', {
+      const res = await apiRequest<{ success: boolean; doorbell?: { id: string } }>('/owner/doorbells/claim', {
         method: 'POST',
         body: JSON.stringify({
           serialNumber: claimSerial.trim().toUpperCase(),
@@ -185,7 +159,10 @@ export const OwnerDashboardPage: React.FC = () => {
       setClaimName('');
       setClaimAddress('');
       setShowClaimForm(false);
-      notify('ok', '¡Chapa vinculada y activada en tu cuenta!');
+      if (res.doorbell?.id) {
+        setExpandedQrId(res.doorbell.id);
+      }
+      notify('ok', '¡Chapa vinculada y QR generado listo para grabar en metal!');
       loadData();
     } catch (err: any) {
       notify('err', err.message);
@@ -310,40 +287,6 @@ export const OwnerDashboardPage: React.FC = () => {
           <span>Volver</span>
         </button>
       </header>
-
-      {incomingCall && (
-        <div className="p-4 rounded-2xl bg-emerald-500/15 border border-emerald-400/50 flex flex-wrap items-center justify-between gap-3 shadow-lg shadow-emerald-950/50 animate-pulse">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500 text-slate-950 flex items-center justify-center">
-              <PhoneCall className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-300">
-                🔔 ¡Están tocando el timbre!
-              </p>
-              <p className="text-sm font-bold text-white">
-                {incomingCall.doorbellName} &bull; {incomingCall.unitLabel}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => navigateTo(incomingCall.residentPath)}
-              className="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold hover:bg-emerald-400 transition"
-            >
-              Atender Videollamada
-            </button>
-            <button
-              type="button"
-              onClick={() => setIncomingCall(null)}
-              className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 text-xs font-semibold hover:bg-slate-800 transition"
-            >
-              Descartar
-            </button>
-          </div>
-        </div>
-      )}
 
       {feedback && (
         <div
@@ -500,16 +443,35 @@ export const OwnerDashboardPage: React.FC = () => {
                       </span>
                     </div>
 
-                    <a
-                      href={`/d/${db.serialNumber}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-xs text-emerald-400 hover:underline font-semibold"
-                    >
-                      <span>Abrir Timbre /d/{db.serialNumber}</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedQrId(expandedQrId === db.id ? null : db.id)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition ${
+                          expandedQrId === db.id
+                            ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                            : 'bg-slate-950 border-slate-700 text-emerald-400 hover:bg-slate-800'
+                        }`}
+                      >
+                        <QrCode className="w-3.5 h-3.5" />
+                        <span>{expandedQrId === db.id ? 'Ocultar QR' : 'Ver / Descargar QR'}</span>
+                      </button>
+
+                      <a
+                        href={`/d/${db.serialNumber}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-xs text-emerald-400 hover:underline font-semibold"
+                      >
+                        <span>Abrir Timbre</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    </div>
                   </div>
+
+                  {expandedQrId === db.id && (
+                    <QrPlateCard serialNumber={db.serialNumber} propertyName={db.name} />
+                  )}
 
                   {/* Property metadata form */}
                   <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
@@ -680,9 +642,26 @@ export const OwnerDashboardPage: React.FC = () => {
                       {c.visitorIp ? ` • IP ${c.visitorIp}` : ''}
                     </p>
                   </div>
-                  <span className="px-2.5 py-1 rounded-full bg-slate-800 font-mono text-[11px] font-bold text-slate-200">
-                    {c.status}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {c.status === 'RINGING' && c.residentPath && (
+                      <button
+                        type="button"
+                        onClick={() => navigateTo(c.residentPath!)}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold hover:bg-emerald-400 transition animate-pulse"
+                      >
+                        📹 Atender
+                      </button>
+                    )}
+                    <span
+                      className={`px-2.5 py-1 rounded-full font-mono text-[11px] font-bold ${
+                        c.status === 'RINGING'
+                          ? 'bg-amber-500/20 text-amber-300'
+                          : 'bg-slate-800 text-slate-200'
+                      }`}
+                    >
+                      {c.status}
+                    </span>
+                  </div>
                 </div>
               ))}
             </div>

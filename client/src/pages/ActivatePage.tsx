@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { CONFIG } from '../config.js';
 import { useAuth, navigateTo } from '../context/AuthContext.js';
+import { QrPlateCard } from '../components/QrPlateCard.js';
 
 interface ActivatePageProps {
   initialSerial?: string;
@@ -114,9 +115,6 @@ export const ActivatePage: React.FC<ActivatePageProps> = ({ initialSerial, onAct
       }
 
       setSuccess(true);
-      if (onActivated) {
-        setTimeout(() => onActivated(cleanSerial), 2000);
-      }
     } catch (err) {
       setErrorMsg('Error de conexión al intentar activar la chapa.');
     } finally {
@@ -126,23 +124,35 @@ export const ActivatePage: React.FC<ActivatePageProps> = ({ initialSerial, onAct
 
   if (success) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center p-6 text-center max-w-md mx-auto">
-        <div className="w-20 h-20 rounded-3xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center mb-6 animate-bounce">
-          <CheckCircle2 className="w-10 h-10 stroke-[2.5]" />
+      <div className="flex-1 flex flex-col items-center justify-center p-5 text-center max-w-xl w-full mx-auto space-y-5">
+        <div className="flex flex-col items-center">
+          <div className="w-16 h-16 rounded-3xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center mb-4">
+            <CheckCircle2 className="w-9 h-9 stroke-[2.5]" />
+          </div>
+          <span className="text-xs font-bold uppercase tracking-widest text-emerald-400 mb-1">
+            ¡Chapa Activada con Éxito!
+          </span>
+          <h2 className="text-2xl font-extrabold text-white mb-1">
+            {propertyName}
+          </h2>
+          <p className="text-xs text-slate-400 max-w-md">
+            Tu chapa <span className="font-mono text-emerald-400 font-bold">{serial.toUpperCase()}</span> ya está activa. Aquí tienes el QR vectorial listo para grabar en la chapita de metal o probar con tu celular:
+          </p>
         </div>
-        <span className="text-xs font-bold uppercase tracking-widest text-emerald-400 mb-1">
-          ¡Chapa Activada con Éxito!
-        </span>
-        <h2 className="text-2xl font-extrabold text-white mb-2">
-          {propertyName}
-        </h2>
-        <p className="text-sm text-slate-400 mb-6">
-          La chapa metálica <span className="font-mono text-emerald-400 font-bold">{serial.toUpperCase()}</span> ya está vinculada y lista para recibir llamadas con videovisor.
-        </p>
 
-        <div className="w-full space-y-2.5">
+        <div className="w-full">
+          <QrPlateCard serialNumber={serial} propertyName={propertyName} />
+        </div>
+
+        <div className="w-full max-w-md space-y-2.5">
           <a
             href={`/d/${serial.toUpperCase()}`}
+            onClick={(e) => {
+              if (onActivated) {
+                e.preventDefault();
+                onActivated(serial.toUpperCase());
+              }
+            }}
             className="block w-full py-3.5 px-6 rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-400 text-slate-950 font-bold text-sm hover:brightness-110 active:scale-95 transition shadow-xl shadow-emerald-950/80"
           >
             Probar Timbre Ahora

@@ -8,6 +8,12 @@ import { getClientIp } from '../utils/network.js';
 import { optionalAuth } from '../middleware/auth.middleware.js';
 import { hashPassword } from '../services/password.service.js';
 import { generateAuthToken } from '../services/token.service.js';
+import {
+  buildDoorbellTargetUrl,
+  generateMetalPlateSvg,
+  generateQrPngBuffer,
+  generateQrRawSvg,
+} from '../services/qr.service.js';
 
 export const doorbellRouter = Router();
 export const doorbellSlugRouter = Router();
@@ -367,12 +373,72 @@ async function handleGetBySlug(req: Request, res: Response): Promise<void> {
   }
 }
 
+/**
+ * GET /api/d/:serial/qr?format=plate|raw|png&baseUrl=...&download=1
+ * Generates the scannable QR code (laser-ready metal plate SVG, raw SVG, or PNG)
+ */
+async function handleGetDoorbellQr(req: Request, res: Response): Promise<void> {
+  try {
+    const rawSerial = req.params.serial;
+    const serialUpper = cleanIdentifier(rawSerial);
+    if (!serialUpper) {
+      res.status(400).json({ error: 'Número de serie inválido.' });
+      return;
+    }
+
+    const doorbell = await prisma.doorbell.findUnique({
+      where: { serialNumber: serialUpper },
+      select: { serialNumber: true },
+    });
+
+    if (!doorbell) {
+      res.status(404).json({ error: 'Chapa no encontrada en el inventario.' });
+      return;
+    }
+
+    const format = typeof req.query.format === 'string' ? req.query.format.toLowerCase() : 'plate';
+    const baseUrl = typeof req.query.baseUrl === 'string' ? req.query.baseUrl : undefined;
+    const shouldDownload = req.query.download === '1' || req.query.download === 'true';
+
+    const targetUrl = buildDoorbellTargetUrl(doorbell.serialNumber, baseUrl);
+
+    if (format === 'png') {
+      const pngBuffer = await generateQrPngBuffer(targetUrl);
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Cache-Control', 'no-store');
+      if (shouldDownload) {
+        res.setHeader('Content-Disposition', `attachment; filename="${doorbell.serialNumber}-qr.png"`);
+      }
+      res.send(pngBuffer);
+      return;
+    }
+
+    const svgContent =
+      format === 'raw'
+        ? await generateQrRawSvg(targetUrl)
+        : await generateMetalPlateSvg(doorbell.serialNumber, targetUrl);
+
+    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    if (shouldDownload) {
+      const suffix = format === 'raw' ? 'qr-raw' : 'chapa-laser';
+      res.setHeader('Content-Disposition', `attachment; filename="${doorbell.serialNumber}-${suffix}.svg"`);
+    }
+    res.send(svgContent);
+  } catch (error) {
+    console.error('❌ [API] Error generating doorbell QR:', error);
+    res.status(500).json({ error: 'Error al generar el código QR de la chapa.' });
+  }
+}
+
 // Explicit routes mounted under /api (no wildcard /:slug here to prevent route shadowing)
+doorbellRouter.get('/d/:serial/qr', handleGetDoorbellQr);
 doorbellRouter.get('/d/:serial', handleGetBySerial);
 doorbellRouter.post('/d/:serial/activate', optionalAuth, handleActivateDoorbell);
 doorbellRouter.get('/v/:slug', handleGetBySlug);
 
 // Dedicated router mounted under /api/doorbells
+doorbellSlugRouter.get('/d/:serial/qr', handleGetDoorbellQr);
 doorbellSlugRouter.get('/d/:serial', handleGetBySerial);
 doorbellSlugRouter.post('/d/:serial/activate', optionalAuth, handleActivateDoorbell);
 doorbellSlugRouter.get('/v/:slug', handleGetBySlug);

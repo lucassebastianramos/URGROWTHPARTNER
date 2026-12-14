@@ -84,31 +84,31 @@ callRouter.post('/initiate', async (req: Request, res: Response): Promise<void> 
     const doorbellName = unit.doorbell.name || 'Timbre UrGrowUp';
     const doorbellSlug = unit.doorbell.slug || unit.doorbell.serialNumber;
 
-    // 5. Register in CallManager with 45s timeout
+    // 5. Generate signed ephemeral tokens for both resident and visitor
+    const residentToken = generateResidentToken(callSession.id, unit.id);
+    const visitorToken = generateCallToken(callSession.id, unit.id, 'visitor');
+    const residentPath = `/call/${callSession.id}?token=${residentToken}`;
+    const residentCallUrl = `${ENV.APP_URL}${residentPath}`;
+
+    // 6. Register in CallManager with 45s timeout (storing residentPath for late-joining owner tabs)
     callManager.registerCall({
       callId: callSession.id,
       unitId: unit.id,
       unitLabel: unit.label,
       doorbellSlug,
       doorbellName,
+      ownerId: unit.doorbell.ownerId,
+      residentPath,
     });
 
-    // 6. Generate signed ephemeral tokens for both resident and visitor
-    const residentToken = generateResidentToken(callSession.id, unit.id);
-    const visitorToken = generateCallToken(callSession.id, unit.id, 'visitor');
-    const residentPath = `/call/${callSession.id}?token=${residentToken}`;
-    const residentCallUrl = `${ENV.APP_URL}${residentPath}`;
-
-    // 7. Notify connected owner dashboard in real time (if linked to an owner account)
-    if (unit.doorbell.ownerId) {
-      callManager.notifyOwnerIncomingCall(unit.doorbell.ownerId, {
-        callId: callSession.id,
-        doorbellName,
-        unitLabel: unit.label,
-        residentPath,
-        startedAt: startedAt.toISOString(),
-      });
-    }
+    // 7. Notify connected owner browser (and admin dev monitor) in real time
+    callManager.notifyOwnerIncomingCall(unit.doorbell.ownerId, {
+      callId: callSession.id,
+      doorbellName,
+      unitLabel: unit.label,
+      residentPath,
+      startedAt: startedAt.toISOString(),
+    });
 
     // 8. Dispatch instant Telegram notification with videovisor link to unit residents
     sendTelegramCallAlert({

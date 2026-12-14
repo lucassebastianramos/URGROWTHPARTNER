@@ -8,6 +8,7 @@ import { LoginPage } from './pages/LoginPage.js';
 import { OwnerDashboardPage } from './pages/OwnerDashboardPage.js';
 import { AdminDashboardPage } from './pages/AdminDashboardPage.js';
 import { TopNavbar } from './components/TopNavbar.js';
+import { IncomingCallListener } from './components/IncomingCallListener.js';
 import { AuthProvider } from './context/AuthContext.js';
 
 const AppRoutes: React.FC = () => {
@@ -79,6 +80,7 @@ const AppRoutes: React.FC = () => {
   return (
     <div className="flex-1 flex flex-col min-h-screen">
       {!isIntercomRoute && <TopNavbar currentPath={currentPath} />}
+      <IncomingCallListener currentPath={currentPath} />
       <div className="flex-1 flex flex-col">{renderPage()}</div>
     </div>
   );

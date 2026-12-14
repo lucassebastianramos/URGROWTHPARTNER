@@ -12,6 +12,7 @@ import { hashPassword, verifyPassword } from '../services/password.service.js';
 import { SlidingWindowRateLimiter } from '../services/rateLimiter.service.js';
 import { escapeHtml } from '../services/telegram.service.js';
 import { getIceServers } from '../config/env.js';
+import { buildDoorbellTargetUrl, generateMetalPlateSvg } from '../services/qr.service.js';
 
 test('token.service: generates and verifies visitor and resident call tokens with role enforcement', () => {
   const callId = '11111111-1111-4111-8111-111111111111';
@@ -89,4 +90,18 @@ test('token.service: auth tokens and call tokens are isolated by tokenType', () 
   assert.equal(verifyCallToken(authToken), null);
   const callToken = generateResidentToken('11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222');
   assert.equal(verifyAuthToken(callToken), null);
+});
+
+test('qr.service: builds sanitized target URLs and generates laser-ready metal plate SVG', async () => {
+  const url = buildDoorbellTargetUrl('ug-1001', 'https://192.168.1.39:5173/');
+  assert.equal(url, 'https://192.168.1.39:5173/d/UG-1001');
+
+  const fallback = buildDoorbellTargetUrl('ug-1002', 'javascript:alert(1)');
+  assert.ok(fallback.endsWith('/d/UG-1002'));
+  assert.ok(!fallback.startsWith('javascript:'));
+
+  const svg = await generateMetalPlateSvg('ug-1001', url);
+  assert.ok(svg.includes('<svg'));
+  assert.ok(svg.includes('UrGrowUp'));
+  assert.ok(svg.includes('ID: UG-1001'));
 });
